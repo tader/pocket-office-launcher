@@ -24,7 +24,7 @@ object ServerSetup{
     fun error(message:String){info.textUi{Ui.errorText(message)};button.isEnabled=true}
     transport.probe(destination,secret,{capabilities->
      val identity=capabilities.optJSONObject("dataset");if(identity==null){error("Deze server biedt nog geen dataset-identiteit. Werk de server eerst bij.");return@probe}
-     engine.call(JSONObject().put("op","office_dataset").put("peer",destination).put("identity",identity),{v->
+     engine.call(JSONObject().put("op","office_dataset_check").put("peer",destination).put("identity",identity),{v->
       val review=v as JSONObject
       val pendingChats=nl.tader.chat.ChatStore(context).use{store->store.readableDatabase.rawQuery("SELECT count(*) FROM messages WHERE state IN ('queued','uncertain')",null).use{c->c.moveToFirst();c.getInt(0)}}
       if(review.optBoolean("reviewRequired")&&pendingChats>0){info.textUi{Ui.count("pairing_pending",pendingChats)};button.isEnabled=true;return@call}

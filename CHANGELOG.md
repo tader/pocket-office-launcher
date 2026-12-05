@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 (2026-12-05)
+
+- Move Chat unread-count aggregation off the UI thread, retaining snapshots while counts refresh.
+- Preserve ordinary read transitions across metadata refreshes.
+- Verify original dataset ownership during legacy Chat upgrades while retaining history, drafts, queued messages and unread state.
+- Fence sync against server reconfiguration and gate unread counts after detected dataset restores.
+
 ## 0.2.1 (2026-12-05)
 
 - Recover when Android evicts a verified cached APK and reconcile restored downloads with installed apps.

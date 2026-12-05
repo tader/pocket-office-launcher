@@ -21,3 +21,12 @@ android {
   buildTypes { getByName("release") { signingConfig=signingConfigs.getByName("ciRelease") } }
  }
 }
+
+// Emulator-only, production-package upgrade proof; does not change application behavior.
+if (providers.gradleProperty("chatUpgradeCheck").isPresent) {
+ android {
+  testBuildType="release"
+  defaultConfig { testInstrumentationRunner="nl.tader.suite.ChatUpgradeRunner" }
+  buildTypes { getByName("release") { signingConfig=signingConfigs.getByName("debug") } }
+ }
+}
