@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 (2026-12-05)
+
+- Recover when Android evicts a verified cached APK and reconcile restored downloads with installed apps.
+- Interrupt cancelled network transfers and immediately allow another download.
+- Pin the experimental publisher certificate for first installs and updates.
+- Match release URLs to the selected tag and filename.
+- Add clear-search feedback for empty results and identify standalone FreeCell.
+
 ## 0.2.0 (2026-12-05)
 
 - Add an App store in System for stable Pocket Office and FreeCell GitHub releases.
