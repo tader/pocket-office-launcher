@@ -1,0 +1,25 @@
+name: CI
+'on':
+  push:
+    branches:
+    - '**'
+  pull_request: null
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Expected release PR commit
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    uses: ./.github/workflows/android.yml
+    with:
+      module: suite
+      automation_ref: ${{ github.sha }}
+      ref: ${{ github.sha }}
+      expected_sha: ${{ github.event.inputs.expected_sha || '' }}

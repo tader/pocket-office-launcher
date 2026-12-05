@@ -7,3 +7,17 @@ android { namespace="nl.tader.suite"; compileSdk=36
  
 }
 dependencies { testImplementation("junit:junit:4.13.2");testImplementation("org.robolectric:robolectric:4.17"); implementation(project(":memo")); implementation(project(":browser")); implementation(project(":email")); implementation(project(":ssh")); implementation(project(":mines")); implementation(project(":chat")); implementation(project(":toolkit"));implementation(project(":bridge"));implementation(project(":system"));implementation(project(":agenda"));implementation(project(":word"));implementation(project(":sheet")); }
+
+// Release credentials are supplied only by the trusted release workflow.
+android {
+ val signingStore=providers.environmentVariable("POCKET_SIGNING_STORE").orNull
+ if(signingStore!=null){
+  signingConfigs { create("ciRelease") {
+   storeFile=file(signingStore)
+   storePassword=providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+   keyAlias=providers.environmentVariable("ANDROID_KEY_ALIAS").get()
+   keyPassword=providers.environmentVariable("ANDROID_KEY_PASSWORD").get()
+  } }
+  buildTypes { getByName("release") { signingConfig=signingConfigs.getByName("ciRelease") } }
+ }
+}
