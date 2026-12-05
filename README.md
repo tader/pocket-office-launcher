@@ -19,6 +19,7 @@ git clone https://github.com/tader/pocket-office-core.git
 git clone https://github.com/tader/pocket-office-email.git
 git clone https://github.com/tader/pocket-office-memo.git
 git clone https://github.com/tader/pocket-office-mines.git
+git clone https://github.com/tader/pocket-office-freecell.git
 git clone https://github.com/tader/pocket-office-sheet.git
 git clone https://github.com/tader/pocket-office-ssh.git
 git clone https://github.com/tader/pocket-office-system.git
@@ -42,6 +43,7 @@ The server is separate: [pocket-office-server](https://github.com/tader/pocket-o
 - [email](https://github.com/tader/pocket-office-email)
 - [memo](https://github.com/tader/pocket-office-memo)
 - [mines](https://github.com/tader/pocket-office-mines)
+- [freecell](https://github.com/tader/pocket-office-freecell)
 - [sheet](https://github.com/tader/pocket-office-sheet)
 - [ssh](https://github.com/tader/pocket-office-ssh)
 - [system](https://github.com/tader/pocket-office-system)

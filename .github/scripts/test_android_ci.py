@@ -75,5 +75,20 @@ class AndroidAutomationTests(unittest.TestCase):
         with patch.dict(os.environ,{'COMPONENT_MODULE':'browser','PUBLISH':'true','SOURCE_REF':'v0.2.0','VERSION_CODE':'2'}), patch.object(self.ci,'run'):
             with self.assertRaises(SystemExit): self.ci.build()
 
+    def test_freecell_release_also_collects_standalone_apk(self):
+        self.ci.REPOSITORY='tader/pocket-office-freecell'
+        self.ci.DIST.mkdir()
+        (self.ci.DIST/'build-manifest.json').write_text('{}')
+        aar=self.source/'android/freecell/build/outputs/aar/freecell-release.aar'
+        apk=self.source/'android/play/build/outputs/apk/release/play-release-unsigned.apk'
+        for p in [aar,apk]:
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.write_bytes(b'fixture')
+        with patch.dict(os.environ,{'COMPONENT_MODULE':'freecell','PUBLISH':'true','SOURCE_REF':'v0.2.0','VERSION_CODE':'2'}), patch.object(self.ci,'run') as command:
+            self.ci.build()
+        self.assertIn(':play:assembleRelease',command.call_args.args)
+        self.assertTrue((self.ci.DIST/'pocket-office-freecell-play-release-unsigned.apk').exists())
+        self.assertTrue((self.ci.DIST/'pocket-office-freecell-freecell-release.aar').exists())
+
 
 if __name__=='__main__': unittest.main()

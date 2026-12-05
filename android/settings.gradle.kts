@@ -28,6 +28,9 @@ project(":toolkit").projectDir = file("../../pocket-office-toolkit/android/toolk
 include(":word")
 project(":word").projectDir = file("../../pocket-office-word/android/word")
 
+include(":freecell")
+project(":freecell").projectDir = file("../../pocket-office-freecell/android/freecell")
+
 rootProject.children.forEach { module ->
     require(module.projectDir.resolve("build.gradle.kts").isFile) {
         "Missing Pocket Office component: ${module.projectDir}. Clone the sibling repositories listed in README.md."

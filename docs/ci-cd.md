@@ -48,14 +48,14 @@ The repository setting allowing GitHub Actions to create pull requests must be
 enabled. Release jobs are restricted to trusted pushes to `main`; fork PR checks
 receive no signing secrets. Releases are not automatically merged.
 
-## Launcher signing
+## APK signing
 
 Without signing secrets, release delivery attaches an explicitly named **unsigned**
-launcher APK for signing outside CI. CI debug APKs use a temporary debug identity and
+launcher or standalone FreeCell APK for signing outside CI. CI debug APKs use a temporary debug identity and
 are development artifacts; they are not a stable update channel.
 
 For an installable release APK, set these four repository secrets on
-`tader/pocket-office-launcher`:
+`tader/pocket-office-launcher` (suite) or `tader/pocket-office-freecell` (standalone game):
 
 - `ANDROID_KEYSTORE_BASE64`: base64 encoding of the selected release keystore.
 - `ANDROID_KEYSTORE_PASSWORD`: keystore password.

@@ -17,7 +17,7 @@ if not re.fullmatch(r'tader/pocket-office-[a-z]+', REPOSITORY):
     raise SystemExit('Unexpected component repository')
 SOURCE = WORKSPACE / 'src' / REPOSITORY.split('/')[1]
 DIST = WORKSPACE / 'dist'
-MODULES = {'toolkit', 'bridge', 'agenda', 'browser', 'chat', 'email', 'memo', 'mines', 'sheet', 'ssh', 'suite', 'system', 'word'}
+MODULES = {'toolkit', 'bridge', 'agenda', 'browser', 'chat', 'email', 'memo', 'mines', 'sheet', 'ssh', 'suite', 'system', 'word', 'freecell'}
 
 
 def run(*args, cwd=SOURCE, **kwargs):
@@ -75,6 +75,8 @@ def build():
     manifest = json.loads((DIST / 'build-manifest.json').read_text())
     if 'tader/pocket-office-core' in manifest and module != 'bridge':
         tasks.append(f':bridge:assemble{flavor}')
+    if module == 'freecell':
+        tasks.append(f':play:assemble{flavor}')
     if module == 'toolkit':
         tasks.append(':example:assembleDebug')
     if module == 'suite' and not publish:
@@ -89,7 +91,7 @@ def build():
     with tempfile.TemporaryDirectory(prefix='android-signing-') as private:
         names = ['ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
         configured = [bool(env.get(name)) for name in names]
-        if publish and module == 'suite':
+        if publish and module in ('suite', 'freecell'):
             if any(configured) and not all(configured):
                 raise SystemExit('Configure all four Android signing secrets, or none')
             if all(configured):
@@ -115,6 +117,8 @@ def build():
     candidates += list((SOURCE / 'android' / module / 'build/outputs').rglob('*.apk'))
     if module == 'toolkit' and not publish:
         candidates += list((SOURCE / 'android/example/build/outputs').rglob('*.apk'))
+    if module == 'freecell':
+        candidates += list((SOURCE / 'android/play/build/outputs').rglob('*.apk'))
     if module == 'bridge' and publish:
         candidates += list((SOURCE / 'native/core/target/package').glob('*.crate'))
     copied = 0
