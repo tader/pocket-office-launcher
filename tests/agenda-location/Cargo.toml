@@ -1,0 +1,11 @@
+[package]
+name = "pocket-agenda-location-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+pocket-core = { path = "../../../pocket-office-core/native/core" }
+pocket-server = { path = "../../../pocket-office-server/server" }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }

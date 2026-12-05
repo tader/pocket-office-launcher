@@ -1,0 +1,4 @@
+<resources>
+    <string name="global_alt_service_name">Pocket Office globale Alt-sneltoets</string>
+    <string name="global_alt_service_description">Luistert alleen naar toetsenbordgebeurtenissen om de app-balk van Pocket Office met Alt te bedienen. Leest geen scherminhoud.</string>
+</resources>

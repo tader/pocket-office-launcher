@@ -1,0 +1,9 @@
+plugins { id("com.android.application") }
+android { namespace="nl.tader.suite"; compileSdk=36
+ defaultConfig { testInstrumentationRunner="nl.tader.suite.ChromeKeyRunner"; minSdk=27; applicationId=when { providers.gradleProperty("memoFixture").isPresent -> "nl.tader.pocketoffice.memoqa"; providers.gradleProperty("contextFixture").isPresent -> "nl.tader.pocketoffice.fixture"; else -> "nl.tader.pocketoffice" }; targetSdk=36; versionCode=providers.gradleProperty("pocketVersionCode").map(String::toInt).getOrElse(1); versionName=providers.gradleProperty("pocketVersionName").getOrElse("0.1.0"); }
+ testOptions { unitTests { isIncludeAndroidResources=true } }
+ compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
+ packaging { resources { excludes+=setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF","META-INF/DEPENDENCIES","META-INF/LICENSE*","META-INF/NOTICE*") } }
+ 
+}
+dependencies { testImplementation("junit:junit:4.13.2");testImplementation("org.robolectric:robolectric:4.17"); implementation(project(":memo")); implementation(project(":browser")); implementation(project(":email")); implementation(project(":ssh")); implementation(project(":mines")); implementation(project(":chat")); implementation(project(":toolkit"));implementation(project(":bridge"));implementation(project(":system"));implementation(project(":agenda"));implementation(project(":word"));implementation(project(":sheet")); }

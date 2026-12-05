@@ -1,0 +1,4 @@
+<resources>
+    <string name="global_alt_service_name">Pocket Office global Alt shortcut</string>
+    <string name="global_alt_service_description">Listens only for keyboard events to toggle the Pocket Office app bar with Alt. Does not read screen content.</string>
+</resources>
