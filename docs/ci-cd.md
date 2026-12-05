@@ -91,3 +91,11 @@ visibility after its first publication if anonymous image pulls are required.
 This setup delivers images and packages. It does not update a running server or
 install APKs on devices. Live deployment needs an explicitly selected environment,
 its access mechanism, and its backup/rollback procedure.
+
+## System app store and shared update artifacts
+
+The System app store checks stable GitHub Releases from the curated publisher repositories. The launcher's signed suite APK updates System and all bundled apps together. Standalone FreeCell is a separate APK; feature-module AAR files are not offered as installs.
+
+For a manually signed release, use the existing client signing identity, an increasing version code and a version name matching the GitHub tag. Publish one universal signed APK and its SHA-256 checksum on the launcher release. Publish that identical APK through the server's manual release API with `server/tools/publish_android_release.py` from the server repository. Verify the server receipt and authenticated download against the GitHub artifact hash. A GitHub release does not by itself update a running server.
+
+The 0.2.0 suite and initial standalone FreeCell APK use the existing Android development signing identity for compatibility. Keep that key private. Production signing needs a deliberate migration; changing the certificate prevents in-place updates. CI artifacts remain unsigned until the four signing secrets above are configured. The store rejects unsigned artifacts and releases without GitHub's SHA-256 asset digest.
