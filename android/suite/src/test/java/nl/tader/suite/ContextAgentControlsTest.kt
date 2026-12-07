@@ -9,9 +9,9 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import nl.tader.chat.AgentControl
-import nl.tader.chat.AgentSource
-import nl.tader.chat.AgentAction
+import nl.tader.agent.AgentControl
+import nl.tader.agent.AgentSource
+import nl.tader.agent.AgentAction
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*

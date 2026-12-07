@@ -9,7 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.ListView
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import nl.tader.toolkit.PopupRegistry
 
 /** Runs only in the isolated emulator fixture against a disposable local server. */
@@ -30,7 +30,7 @@ object SprintFeedbackChecks {
   val previousFeedback=FeedbackSync.suspended;FeedbackSync.suspended=true;val style=i.targetContext.getSharedPreferences("global",0).getString("nativeStyle","light")?:"light"
   try{
    ui{nl.tader.toolkit.UiStyle.set(a,if(dark)"dark" else "light")}
-   ChatTransport(i.targetContext).configure(url,token)
+   OfficeTransport(i.targetContext).configure(url,token)
    ui{SprintFeedback.show(a)}
    choose("Sprint test");choose("Feedback en reacties");choose("Feedback voor test");choose("Antwoord nodig: Welke kleur?");choose("Blauw")
    await("Answer not saved"){list()?.adapter?.let{ad->(0 until ad.count).any{ad.getItem(it).toString().contains("Blauw")}}==true}

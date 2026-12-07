@@ -1,9 +1,12 @@
 package nl.tader.suite
+import nl.tader.chat.ChatApp
+import nl.tader.chat.ChatStore
 
 import android.app.*
 import android.content.*
 import android.os.*
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import nl.tader.toolkit.*
 import org.json.*
 import java.io.File
@@ -18,7 +21,7 @@ object LiveNetworkChecks{
   val prefix="live-test-${System.currentTimeMillis()}-";val dir=File(i.targetContext.cacheDir,prefix).apply{mkdirs()}
   val context=object:ContextWrapper(i.targetContext){override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences(prefix+name,mode);override fun getFilesDir()=dir;override fun getDatabasePath(name:String)=File(dir,name);override fun openOrCreateDatabase(name:String,mode:Int,factory:android.database.sqlite.SQLiteDatabase.CursorFactory?)=android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name),factory);override fun openOrCreateDatabase(name:String,mode:Int,factory:android.database.sqlite.SQLiteDatabase.CursorFactory?,errorHandler:android.database.DatabaseErrorHandler?)=android.database.sqlite.SQLiteDatabase.openDatabase(getDatabasePath(name).absolutePath,factory,android.database.sqlite.SQLiteDatabase.CREATE_IF_NECESSARY,errorHandler);override fun deleteDatabase(name:String)=android.database.sqlite.SQLiteDatabase.deleteDatabase(getDatabasePath(name))}
   fun <T> ui(block:()->T):T{var value:T?=null;var failure:Throwable?=null;i.runOnMainSync{try{value=block()}catch(e:Throwable){failure=e}};failure?.let{throw it};@Suppress("UNCHECKED_CAST")return value as T}
-  val transport=ChatTransport(context);ui{transport.configure(url,token)}
+  val transport=OfficeTransport(context);ui{transport.configure(url,token)}
   fun request(path:String,body:JSONObject?=null):JSONObject{val done=CountDownLatch(1);var value:JSONObject?=null;var error="";ui{transport.request(path,body,{value=it;done.countDown()},{error=it;done.countDown()})};check(done.await(15,TimeUnit.SECONDS)){"Normal HTTP worker blocked by SSE"};check(error.isEmpty()){error};return value!!}
   fun mode(value:String){request("/fixture/mode",JSONObject().put("mode",value))}
   fun stats()=request("/fixture/stats")

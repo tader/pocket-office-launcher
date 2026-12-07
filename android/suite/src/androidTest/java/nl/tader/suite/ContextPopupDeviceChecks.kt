@@ -8,7 +8,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import org.json.JSONObject
 
 /** Runs only in the disposable fixture package against the authenticated loopback fixture. */
@@ -36,7 +36,7 @@ object ContextPopupDeviceChecks {
    i.sendKeySync(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, meta))
    i.waitForIdleSync()
   }
-  ChatTransport(i.targetContext).configure(cfg.getString("url"), cfg.getString("token"))
+  OfficeTransport(i.targetContext).configure(cfg.getString("url"), cfg.getString("token"))
   await("accessibility service") { GlobalAltAccessibilityService.instance != null }
   val service = GlobalAltAccessibilityService.instance!!
   val screenshot = ContextAgentPopup.javaClass.getDeclaredField("screenshotEnabled").apply { isAccessible = true }

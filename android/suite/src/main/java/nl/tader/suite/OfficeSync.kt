@@ -3,7 +3,7 @@ package nl.tader.suite
 import android.content.Context
 import android.os.*
 import nl.tader.bridge.Engine
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import nl.tader.toolkit.*
 import org.json.*
 
@@ -28,7 +28,7 @@ object OfficeSync{
  private var retryDelay=5000L
  private val poll=object:Runnable{override fun run(){if(foreground){request(0);handler.postDelayed(this,60000)}}}
  private val scheduled=Runnable{app?.let{run(it,background=!foreground)}}
- fun install(activity:EpocActivity,runtimeContext:Context=activity.applicationContext){handler.removeCallbacks(poll);host=java.lang.ref.WeakReference(activity);app=runtimeContext;Engine.changed={request()};OfficeUpdates.request={forceNext=true;LiveSync.refresh();request(0);app?.let{FeedbackSync.run(it)}};OfficeUpdates.status={if(!ChatTransport(app!!).configured())Ui.text("Server niet ingesteld")+"\n"+FeedbackSync.status(app!!)else Ui.format("Laatste sync: %1\$s\nWachtende wijzigingen: %2\$d\nOpen documenten met serverwijzigingen: %3\$d\nBewaarde conflicten: %4\$d\n%5\$s",if(lastSuccess==0L)Ui.text("nog niet")else Ui.time(lastSuccess,java.text.DateFormat.MEDIUM),pending,deferred,conflicts,if(authenticationBlocked)Ui.text("Synchronisatie gepauzeerd: controleer het apparaattoken")else if(lastError.isEmpty())Ui.text("Geen verbindingsfout")else Ui.errorText(lastError))+"\n"+FeedbackSync.status(app!!)+"\n"+LiveSync.status()};request(0)}
+ fun install(activity:EpocActivity,runtimeContext:Context=activity.applicationContext){handler.removeCallbacks(poll);host=java.lang.ref.WeakReference(activity);app=runtimeContext;Engine.changed={request()};OfficeUpdates.request={forceNext=true;LiveSync.refresh();request(0);app?.let{FeedbackSync.run(it)}};OfficeUpdates.status={if(!OfficeTransport(app!!).configured())Ui.text("Server niet ingesteld")+"\n"+FeedbackSync.status(app!!)else Ui.format("Laatste sync: %1\$s\nWachtende wijzigingen: %2\$d\nOpen documenten met serverwijzigingen: %3\$d\nBewaarde conflicten: %4\$d\n%5\$s",if(lastSuccess==0L)Ui.text("nog niet")else Ui.time(lastSuccess,java.text.DateFormat.MEDIUM),pending,deferred,conflicts,if(authenticationBlocked)Ui.text("Synchronisatie gepauzeerd: controleer het apparaattoken")else if(lastError.isEmpty())Ui.text("Geen verbindingsfout")else Ui.errorText(lastError))+"\n"+FeedbackSync.status(app!!)+"\n"+LiveSync.status()};request(0)}
  fun pauseForSetup(done:()->Unit){suspended=true;handler.removeCallbacks(scheduled);if(busy)waiters.add(done)else done()}
  fun setForeground(value:Boolean){foreground=value;handler.removeCallbacks(poll);if(value){handler.postDelayed(poll,60000);request(0)}else{app?.let{Engine(it).call(JSONObject().put("op","office_flush"),{request(0)},{})};handler.removeCallbacks(scheduled)}}
  fun request(delay:Long=1200){handler.removeCallbacks(scheduled);handler.postDelayed(scheduled,delay)}
@@ -36,8 +36,8 @@ object OfficeSync{
   if(suspended||authenticationBlocked){finished();return}
   if(background&&!foreground){Engine(context).call(JSONObject().put("op","office_status"),{value->if((value as JSONObject).optInt("pending")>0)run(context,finished=finished)else finished()},{finished()});return}
   if(busy){rerun=true;waiters.add(finished);return}
-  if(!ChatTransport(context).configured()){finished();return}
-  busy=true;val force=forceNext;forceNext=false;nextPublishAt=0L;val transport=ChatTransport(context);val(datasetBinding,datasetPeer)=transport.captureBinding();val engine=Engine(context);var pages=0;var agendaLocation=false;var agendaMembership=false;var bindingRelease:(()->Unit)?=null
+  if(!OfficeTransport(context).configured()){finished();return}
+  busy=true;val force=forceNext;forceNext=false;nextPublishAt=0L;val transport=OfficeTransport(context);val(datasetBinding,datasetPeer)=transport.captureBinding();val engine=Engine(context);var pages=0;var agendaLocation=false;var agendaMembership=false;var bindingRelease:(()->Unit)?=null
   fun protection()=host?.get()?.protectedDocuments()?:JSONArray()
   fun finish(error:String=""){
    val release=bindingRelease;bindingRelease=null;release?.invoke();busy=false;lastError=error;if(error in listOf("Serverfout 401","Serverfout 403")){authenticationBlocked=true;LiveUpdates.authenticationBlocked=true}
@@ -65,13 +65,13 @@ object OfficeSync{
     fun failed(error:String){finish(error)}
     engine.call(JSONObject().put("op","office_dataset_check").put("peer",datasetPeer).put("identity",identity),{result->
      val proof=result as? JSONObject
-     if(proof==null)transport.blockUnreadDataset(datasetBinding){failed("Datasetcontrole mislukt")}
-     else if(proof.optBoolean("reviewRequired"))transport.blockUnreadDataset(datasetBinding){failed("Server hersteld of verplaatst: controleer de binding via Eigen server")}
+     if(proof==null)failed("Datasetcontrole mislukt")
+     else if(proof.optBoolean("reviewRequired"))failed("Server hersteld of verplaatst: controleer de binding via Eigen server")
      else {
       fun enroll(){engine.call(JSONObject().put("op","office_dataset").put("peer",datasetPeer).put("identity",identity),{negotiate()},{failed(it)})}
-      transport.prepareUnreadDataset(datasetBinding,identity,proof,{enroll()},{enroll()})
+      enroll()
      }
-    },{error->transport.blockUnreadDataset(datasetBinding){failed(error)}})
+    },{error->failed(error)})
    }else negotiate()
    },{finish(it)})
   },{finish(it)})

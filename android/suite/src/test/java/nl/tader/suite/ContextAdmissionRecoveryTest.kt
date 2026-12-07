@@ -1,6 +1,7 @@
 package nl.tader.suite
 
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test

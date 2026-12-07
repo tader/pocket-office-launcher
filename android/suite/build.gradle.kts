@@ -6,7 +6,7 @@ android { namespace="nl.tader.suite"; compileSdk=36
  packaging { resources { excludes+=setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF","META-INF/DEPENDENCIES","META-INF/LICENSE*","META-INF/NOTICE*") } }
  
 }
-dependencies { implementation(project(":freecell")); testImplementation("junit:junit:4.13.2");testImplementation("org.robolectric:robolectric:4.17"); implementation(project(":memo")); implementation(project(":browser")); implementation(project(":email")); implementation(project(":ssh")); implementation(project(":mines")); implementation(project(":chat")); implementation(project(":toolkit"));implementation(project(":bridge"));implementation(project(":system"));implementation(project(":agenda"));implementation(project(":word"));implementation(project(":sheet")); }
+dependencies { androidTestImplementation(project(":chat")); implementation(project(":freecell")); testImplementation("junit:junit:4.13.2");testImplementation("org.robolectric:robolectric:4.17"); implementation(project(":memo")); implementation(project(":browser")); implementation(project(":email")); implementation(project(":ssh")); implementation(project(":mines")); implementation(project(":agent"));implementation(project(":network"));implementation(project(":handoff")); implementation(project(":toolkit"));implementation(project(":bridge"));implementation(project(":system"));implementation(project(":agenda"));implementation(project(":word"));implementation(project(":sheet")); }
 
 // Release credentials are supplied only by the trusted release workflow.
 android {
@@ -29,4 +29,8 @@ if (providers.gradleProperty("chatUpgradeCheck").isPresent) {
   defaultConfig { testInstrumentationRunner="nl.tader.suite.ChatUpgradeRunner" }
   buildTypes { getByName("release") { signingConfig=signingConfigs.getByName("debug") } }
  }
+}
+
+if(providers.gradleProperty("humanBrokerCheck").isPresent){
+ android.defaultConfig.testInstrumentationRunner="nl.tader.suite.HumanBrokerSetupRunner"
 }

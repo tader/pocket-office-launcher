@@ -2,7 +2,8 @@ package nl.tader.suite
 
 import android.os.*
 import android.widget.*
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import org.json.*
 import org.junit.*
 import org.junit.Assert.*

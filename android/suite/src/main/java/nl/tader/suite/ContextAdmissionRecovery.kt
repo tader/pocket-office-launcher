@@ -1,6 +1,6 @@
 package nl.tader.suite
 
-import nl.tader.chat.AgentIo
+import nl.tader.agent.AgentIo
 import org.json.JSONObject
 
 /** Reconcile the existing admission operation; this path never issues a POST. */

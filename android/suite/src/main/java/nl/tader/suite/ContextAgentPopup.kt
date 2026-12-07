@@ -11,20 +11,23 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
-import nl.tader.chat.AgentSource
-import nl.tader.chat.AgentTransport
-import nl.tader.chat.AgentFailure
-import nl.tader.chat.AgentActions
-import nl.tader.chat.AgentAction
-import nl.tader.chat.AgentStore
-import nl.tader.chat.AgentControl
-import nl.tader.chat.AgentCancellation
-import nl.tader.chat.agentStateLabel
-import nl.tader.chat.agentActivitySummary
-import nl.tader.chat.agentVisibleAssistantText
-import nl.tader.chat.agentPartialResponse
-import nl.tader.chat.readAgentEventSnapshot
-import nl.tader.chat.agentActivityDetails
+import nl.tader.agent.ContextAgentClient
+import nl.tader.agent.AgentProviderRegistry
+import nl.tader.agent.AgentCapability
+import nl.tader.agent.AgentSource
+import nl.tader.agent.AgentTransport
+import nl.tader.agent.AgentFailure
+import nl.tader.agent.AgentActions
+import nl.tader.agent.AgentAction
+import nl.tader.agent.AgentStore
+import nl.tader.agent.AgentControl
+import nl.tader.agent.AgentCancellation
+import nl.tader.agent.agentStateLabel
+import nl.tader.agent.agentActivitySummary
+import nl.tader.agent.agentVisibleAssistantText
+import nl.tader.agent.agentPartialResponse
+import nl.tader.agent.readAgentEventSnapshot
+import nl.tader.agent.agentActivityDetails
 import nl.tader.toolkit.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -82,6 +85,7 @@ internal object ContextAgentPopup {
     private var createInFlight = false
     private var contextId = ""
     private var pocketId = ""
+    private var openFullButton:Button?=null
     private var nativeSessionId = ""
     private var sendingOp = ""
     private var sendInFlight = false
@@ -145,13 +149,27 @@ internal object ContextAgentPopup {
         captureBitmap?.recycle(); captureBitmap = bitmap; show(owner)
     }
 
+    /** Explicit handoff only; a popup never foregrounds Core while receiving a response. */
+    private fun openInAgent(){
+        val owner=service?:return;val selected=source?:return;val session=pocketId
+        if(session.isBlank())return
+        val expected=binding
+        ioPool.execute{try{
+            AgentStore(owner).use{store->store.putSource(expected,selected);store.putSession(selected.scope(expected),JSONObject().put("id",session).put("sourceId",selected.id).put("title",nativeSessionId.ifBlank{session}))}
+            main.post{if(service!==owner||binding!=expected||pocketId!=session)return@post
+                val intent=Intent(owner,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("app","Agent").putExtra("agentSessionId",session).putExtra("agentSourceId",selected.id).putExtra("agentProviderId",selected.providerId)
+                hide();owner.startActivity(intent)
+            }
+        }catch(_:Exception){main.post{updateStatus(UiStyle.label("Could not open this session. Try again.","Deze sessie kon niet worden geopend. Probeer opnieuw."))}}}
+    }
+
     private fun chooseContextSession(offset: Int) {
         val owner = service ?: return
         if (sessionCheckPending || captureOp.isNotEmpty() || sendingOp.isNotEmpty() || proposals.any { it.optString("status") in listOf("prepared", "pending", "confirming", "uncertain", "awaiting_device") }) { updateStatus(UiStyle.label("Finish the current request first.", "Rond eerst de lopende aanvraag af.")); return }
         val expected = binding; val original = contextId; val generation = viewGeneration
         updateStatus(UiStyle.label("Loading sessions…", "Sessies laden…"))
         ioPool.execute { try {
-            val page = AgentTransport(owner).request(expected, "/v1/context-agent/sessions?offset=$offset")
+            val page = ContextAgentClient(AgentTransport(owner)).sessions(expected,offset)
             val rows = page.optJSONArray("sessions") ?: JSONArray(); val next = (page.opt("nextOffset") as? Number)?.toInt()
             main.post { if (service !== owner || binding != expected || contextId != original || viewGeneration != generation) return@post
                 updateStatus(""); val slot = confirmSlot ?: return@post; slot.removeAllViews(); slot.visibility = View.VISIBLE
@@ -353,6 +371,8 @@ internal object ContextAgentPopup {
         newSessionButton = compactButton("＋",UiStyle.label("New session","Nieuwe sessie")){requestNewSession()}.apply{tag="context-new"}
         bar.addView(newSessionButton, LinearLayout.LayoutParams(dp(32), dp(32)))
         bar.addView(compactButton("×",UiStyle.label("Close","Sluiten")){hide()}.apply{tag="context-close"}, LinearLayout.LayoutParams(dp(32), dp(32)))
+        openFullButton=compactButton("↗",UiStyle.label("Open this session in Agent","Deze sessie in Agent openen")){openInAgent()}.apply{tag="context-open-agent";visibility=if(pocketId.isNotEmpty())View.VISIBLE else View.GONE}
+        bar.addView(openFullButton,LinearLayout.LayoutParams(dp(48),dp(48)))
         header.addView(bar)
         status = TextView(owner).apply { textSize = 11f; setTextColor(t.muted);visibility=View.GONE;tag="context-status" }
         header.addView(status)
@@ -452,8 +472,9 @@ internal object ContextAgentPopup {
         if (contextId.isEmpty()) updateStatus(UiStyle.label("Loading agent profiles…", "Agentprofielen laden…"))
         ioPool.execute { try {
             val result = transport.request(expected, "/v1/chat/sources")
+            val capabilities=transport.request(expected,"/v1/capabilities")
             val rows = result.getJSONArray("sources")
-            val found = (0 until rows.length()).mapNotNull { AgentSource.parse(rows.getJSONObject(it)) }.filter { it.enabled }
+            val found = (0 until rows.length()).mapNotNull { AgentSource.parse(rows.getJSONObject(it)) }.filter { it.enabled && AgentProviderRegistry.DEFAULT.find(it)?.capabilities(capabilities,it)?.contains(AgentCapability.CONTEXT)==true }
             main.post { if (service !== owner || binding != expected || viewGeneration != generation) return@post; applySources(found) }
         } catch (_: Exception) { main.post {
             if (service !== owner || binding != expected || viewGeneration != generation) return@post
@@ -487,7 +508,7 @@ internal object ContextAgentPopup {
         val transport = AgentTransport(owner); createInFlight = true
         updateStatus(UiStyle.label("Starting session…", "Sessie starten…"))
         ioPool.execute { try {
-            val result = transport.request(bindingAtStart, "/v1/context-agent/sessions", JSONObject().put("opId", op).put("agentSourceId", selected.id).put("capture", capture))
+            val result = ContextAgentClient(transport).create(bindingAtStart, JSONObject().put("opId", op).put("agentSourceId", selected.id).put("capture", capture))
             if (result.optString("status") == "rejected") {
                 main.post {
                     if (service !== owner || binding != bindingAtStart || captureOp != op || viewGeneration != generation) return@post
@@ -511,7 +532,7 @@ internal object ContextAgentPopup {
         val nextId = result.getString("id"); val native = result.getJSONObject("native").getString("sessionId"); require(nextId.isNotBlank() && native.isNotBlank())
         val prefs = owner.getSharedPreferences("context-agent-popup", 0); val oldContext = contextId
         val currentDraft = input?.text?.toString().orEmpty().ifEmpty { prefs.getString("draft:", "").orEmpty() }
-        contextId = op; pocketId = nextId; nativeSessionId = native; runBarView?.visibility = View.VISIBLE; historyBarView?.visibility = View.VISIBLE
+        contextId = op; pocketId = nextId; openFullButton?.visibility=View.VISIBLE; nativeSessionId = native; runBarView?.visibility = View.VISIBLE; historyBarView?.visibility = View.VISIBLE
         captureOp = ""; newSessionButton?.visibility = View.VISIBLE
         val edit = prefs.edit().putString("contextSessionId", contextId).putString("pocketSessionId", pocketId).putString("nativeSessionId", nativeSessionId).putString("sourceId", selected.id).remove("captureOp").remove("capturePayload")
         if (oldContext.isEmpty() && !createNew) edit.putString("draft:$contextId", currentDraft).remove("draft:")
@@ -550,12 +571,12 @@ internal object ContextAgentPopup {
         val owner = service ?: return; val expected = binding; val id = contextId; val generation = viewGeneration; val pendingOp = sendingOp; val transport = AgentTransport(owner)
         sessionCheckPending = true
         ioPool.execute { try {
-            val envelope = transport.request(expected, "/v1/context-agent/sessions/${segment(id)}")
+            val envelope = ContextAgentClient(transport).session(expected,id)
             val n = envelope.optJSONObject("native")?.optString("sessionId").orEmpty(); val pocket = envelope.optString("id")
             val unresolved = envelope.optJSONObject("unresolvedRun")?.optString("opId").orEmpty().ifEmpty { pendingOp }
-            val resolution = if (unresolved.isNotEmpty()) runCatching { transport.request(expected, "/v1/agents/actions/${segment(unresolved)}?reconcile=true").optString("status") }.getOrNull() else null
-            val remaining = if (resolution in listOf("accepted", "rejected")) runCatching { transport.request(expected, "/v1/context-agent/sessions/${segment(id)}").optJSONObject("unresolvedRun")?.optString("opId").orEmpty() }.getOrNull() ?: "recovery-failed" else unresolved
-            main.post { if (service !== owner || contextId != id || binding != expected || viewGeneration != generation) return@post; sessionCheckPending = false; if (n.isNotEmpty()) nativeSessionId = n; if (pocket.isNotEmpty()) { pocketId = pocket; runBarView?.visibility = View.VISIBLE; historyBarView?.visibility = View.VISIBLE }
+            val resolution = if (unresolved.isNotEmpty()) runCatching { ContextAgentClient(transport).reconcile(expected,unresolved).optString("status") }.getOrNull() else null
+            val remaining = if (resolution in listOf("accepted", "rejected")) runCatching { ContextAgentClient(transport).session(expected,id).optJSONObject("unresolvedRun")?.optString("opId").orEmpty() }.getOrNull() ?: "recovery-failed" else unresolved
+            main.post { if (service !== owner || contextId != id || binding != expected || viewGeneration != generation) return@post; sessionCheckPending = false; if (n.isNotEmpty()) nativeSessionId = n; if (pocket.isNotEmpty()) { pocketId = pocket; openFullButton?.visibility=View.VISIBLE; runBarView?.visibility = View.VISIBLE; historyBarView?.visibility = View.VISIBLE }
                 val prefs = owner.getSharedPreferences("context-agent-popup", 0)
                 prefs.edit().putString("nativeSessionId", nativeSessionId).putString("pocketSessionId", pocketId).apply()
                 if (unresolved.isNotEmpty() && resolution in listOf("accepted", "rejected") && sendingOp == unresolved) {
@@ -594,7 +615,7 @@ internal object ContextAgentPopup {
         val expected = binding; val contextSession = contextId; val generation = viewGeneration; val transport = AgentTransport(owner)
         ioPool.execute { try {
             val body = JSONObject().put("opId", op).put("input", text); if (omitScreenshot) body.put("screenshot", JSONObject.NULL) else image?.let { body.put("screenshot", JSONObject(it)) }
-            val result = transport.request(expected, "/v1/context-agent/sessions/${segment(contextSession)}/runs", body)
+            val result = ContextAgentClient(transport).send(expected,contextSession,body)
             main.post { if (service !== owner || contextId != contextSession || binding != expected || viewGeneration != generation) return@post; sendInFlight = false; when (result.optString("status")) {
                 "accepted" -> {
                     val clear = contextShouldClearDraft(input?.text?.toString().orEmpty(), text)
@@ -614,7 +635,7 @@ internal object ContextAgentPopup {
     private fun refreshHistory() {
         val owner = service ?: return; val id = pocketId.ifEmpty { return }; val expected = binding; val offset = historyOffset; val generation = viewGeneration; val transport = AgentTransport(owner)
         ioPool.execute { try {
-            val response = transport.request(expected, "/v1/agents/sessions/${segment(id)}/history?offset=$offset&limit=100")
+            val response = ContextAgentClient(transport).history(expected,source?:throw AgentFailure(code="agent_source_unavailable"),id,offset)
             require(response.optString("sessionId", id) == id)
             val page = response.optJSONObject("page") ?: return@execute; val data = page.optJSONArray("data") ?: return@execute
             val rows = mutableListOf<Pair<String,String>>()
@@ -632,7 +653,7 @@ internal object ContextAgentPopup {
     private fun chooseRun(offset: Int) {
         val owner = service ?: return; val session = pocketId.ifEmpty { return }; val expected = binding; val generation = viewGeneration
         ioPool.execute { try {
-            val page = AgentTransport(owner).request(expected, "/v1/agents/sessions/${segment(session)}/runs?offset=$offset&limit=50")
+            val page = ContextAgentClient(AgentTransport(owner)).runs(expected,source?:throw AgentFailure(code="agent_source_unavailable"),session,offset)
             require(page.optString("sessionId") == session)
             val runs = page.optJSONArray("runs") ?: JSONArray(); val next = (page.opt("nextOffset") as? Number)?.toInt()
             main.post { if (service !== owner || pocketId != session || binding != expected || viewGeneration != generation) return@post
@@ -700,14 +721,14 @@ internal object ContextAgentPopup {
         val owner = service ?: return; val id = pocketId.ifEmpty { return }; val expected = binding; val previousPartial = partialResponse; val previousRun = activeRun; val generation = viewGeneration; val selectedRun = selectedRunId
         if (!runRefreshGate.request()) return
         ioPool.execute { try {
-            val session = AgentTransport(owner).request(expected, "/v1/agents/sessions/${segment(id)}")
+            val session = ContextAgentClient(AgentTransport(owner)).agentSession(expected,source?:throw AgentFailure(code="agent_source_unavailable"),id)
             require(session.optString("id") == id)
             val selected = source
             require(selected != null && (!session.has("sourceId") || session.optString("sourceId") == selected.id))
             val run = session.optJSONArray("runs")?.optJSONObject(0)
             val state = run?.optString("status").orEmpty()
             val runId = selectedRun.ifEmpty { run?.optString("id").orEmpty() }
-            val fresh = if (runId.isNotEmpty()) AgentTransport(owner).request(expected, "/v1/agents/runs/${segment(runId)}").also { require(it.optString("id") == runId && it.optString("sessionId") == id) } else null
+            val fresh = if (runId.isNotEmpty()) ContextAgentClient(AgentTransport(owner)).run(expected,source?:throw AgentFailure(code="agent_source_unavailable"),runId).also { require(it.optString("id") == runId && it.optString("sessionId") == id) } else null
             val running = fresh?.optString("status").orEmpty().ifBlank { state } in listOf("queued", "started", "running")
             val now = System.currentTimeMillis()
             var details = ""
@@ -839,7 +860,7 @@ internal object ContextAgentPopup {
             val result = try {
                 val transport = AgentTransport(owner); val store = AgentStore(owner)
                 try {
-                    val run = transport.request(expected, "/v1/agents/runs/${segment(control.runId)}")
+                    val run = ContextAgentClient(transport).run(expected,source?:throw AgentFailure(code="agent_source_unavailable"),control.runId)
                     require(run.optString("id") == control.runId && run.optString("sessionId", session) == session)
                     store.putRun(selected.scope(expected), session, run)
                     AgentActions(store, transport).answer(expected, selected, control, answer, choice)
@@ -865,7 +886,7 @@ internal object ContextAgentPopup {
         ioPool.execute {
             val result = try {
                 val transport = AgentTransport(owner); val agentStore = AgentStore(owner)
-                try { AgentActions(agentStore, transport).dispatch(expected, selected, "stop", run, "/v1/agents/runs/${segment(run)}/actions", JSONObject().put("opId", UUID.randomUUID().toString()).put("kind", "stop")) } finally { agentStore.close() }
+                try { AgentActions(agentStore, transport).dispatch(expected, selected, "stop", run, JSONObject().put("opId", UUID.randomUUID().toString()).put("kind", "stop")) } finally { agentStore.close() }
             } catch (_: Exception) { null }
             main.post { if (service === owner && pocketId == id && binding == expected && viewGeneration == generation) {
                 stopPending = false
@@ -882,7 +903,7 @@ internal object ContextAgentPopup {
     private fun refreshProposals() {
         val owner = service ?: return; val id = contextId.ifEmpty { return }; val expected = binding; val transport = AgentTransport(owner);val generation=viewGeneration
         ioPool.execute { try {
-            val page = transport.request(expected, "/v1/context-agent/sessions/${segment(id)}/proposals?limit=50")
+            val page = ContextAgentClient(transport).proposals(expected,id)
             val array = page.optJSONArray("proposals") ?: JSONArray(); val rows = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let { JSONObject(it.toString()) } }
             main.post { if (service !== owner || contextId != id || viewGeneration!=generation) return@post; proposals = rows; renderProposals(); recoverDocumentResults(owner,rows) }
         } catch (_: Exception) { }
@@ -913,7 +934,7 @@ internal object ContextAgentPopup {
     private fun cancelProposal(p: JSONObject) {
         val owner = service ?: return; val id = p.optString("id"); if (id.isEmpty()) return
         val transport = AgentTransport(owner); val expected = binding;val generation=viewGeneration
-        ioPool.execute { try { transport.request(expected, "/v1/context-agent/proposals/${segment(id)}/cancel", JSONObject()); main.post { if (service === owner && viewGeneration==generation) { updateStatus("Voorstel geannuleerd."); refreshProposals() } } } catch (_: Exception) { main.post { if(service===owner&&viewGeneration==generation)updateStatus("Annuleren kon niet worden bevestigd; controleer de voorstelstatus.") } } }
+        ioPool.execute { try { ContextAgentClient(transport).cancelProposal(expected,id); main.post { if (service === owner && viewGeneration==generation) { updateStatus("Voorstel geannuleerd."); refreshProposals() } } } catch (_: Exception) { main.post { if(service===owner&&viewGeneration==generation)updateStatus("Annuleren kon niet worden bevestigd; controleer de voorstelstatus.") } } }
     }
 
     private fun confirmProposal(p: JSONObject) {
@@ -933,7 +954,7 @@ internal object ContextAgentPopup {
         val body = JSONObject().put("opId", operation).put("proposalRevision", p.optInt("revision")).put("argumentHash", p.optString("argumentHash")).put("contextDigest", p.optString("contextDigest"))
         val transport = AgentTransport(owner); val expected = binding; val generation=viewGeneration
         updateStatus("Voorstel wordt uitgevoerd…")
-        ioPool.execute { try { val result = transport.request(expected, "/v1/context-agent/proposals/${segment(id)}/confirm", body); main.post { if (service === owner && viewGeneration==generation) {
+        ioPool.execute { try { val result = ContextAgentClient(transport).confirmProposal(expected,id,body); main.post { if (service === owner && viewGeneration==generation) {
             if(document && result.optString("status")=="awaiting_device")applyDocumentProposal(owner,result,operation)
             else {if (result.optString("status") in listOf("accepted", "rejected")) prefs.edit().remove(key).apply(); updateStatus(if (result.optString("status") == "accepted") "Voorstel geaccepteerd." else "Voorstelstatus bijgewerkt."); refreshProposals()}
         } } } catch (_: Exception) { main.post { if(service===owner&&viewGeneration==generation){updateStatus("Uitkomst onzeker. Dezelfde bevestiging blijft bewaard; controleer voorstelstatus."); refreshProposals()} } } }
@@ -975,7 +996,7 @@ internal object ContextAgentPopup {
         if(!documentResultsInFlight.add(id))return
         val expected=binding;val transport=AgentTransport(owner);val prefs=owner.getSharedPreferences("context-agent-popup",0)
         ioPool.execute{try{
-            transport.request(expected,"/v1/context-agent/proposals/${segment(id)}/result",JSONObject().put("opId",op).put("status",state).put("code",code))
+            ContextAgentClient(transport).proposalResult(expected,id,JSONObject().put("opId",op).put("status",state).put("code",code))
             prefs.edit().remove("confirmOp:$id").apply()
             main.post{documentResultsInFlight.remove(id);if(service===owner){updateStatus(if(state=="accepted")"Document bijgewerkt." else "Controleer de documentstatus.");refreshProposals()}}
         }catch(_:Exception){main.post{documentResultsInFlight.remove(id);if(service===owner){updateStatus("Documentstatus kon niet worden bevestigd; controleer het voorstel.")}}}}

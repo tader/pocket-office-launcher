@@ -1,9 +1,12 @@
 package nl.tader.suite
+import nl.tader.chat.ChatApp
+import nl.tader.chat.ChatStore
 
 import android.app.Activity
 import android.app.Instrumentation
 import android.os.*
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import nl.tader.bridge.Engine
 import nl.tader.toolkit.LiveUpdates
 import org.json.*
@@ -31,8 +34,8 @@ class ChatUpgradeRunner:Instrumentation(){
    if(args.getString("phase")=="seed"){
     check(targetContext.packageManager.getPackageInfo(targetContext.packageName,0).versionName=="0.2.1")
     check(!targetContext.getDatabasePath("chat.sqlite").exists());check(!java.io.File(targetContext.filesDir,"pocket.sqlite").exists())
-    check(!ChatTransport(targetContext).configured())
-    ChatTransport(targetContext).configure(server,"synthetic-upgrade-token")
+    check(!OfficeTransport(targetContext).configured())
+    OfficeTransport(targetContext).configure(server,"synthetic-upgrade-token")
     ChatStore(targetContext).use{store->
      check(store.readableDatabase.version==9);store.put("upgrade-fixture","Upgrade fixture","Offline","human")
      store.receive("upgrade-fixture",JSONArray().put(JSONObject().put("id","received").put("text","Retained history").put("created",1)))
@@ -43,7 +46,7 @@ class ChatUpgradeRunner:Instrumentation(){
     native(JSONObject().put("op","office_dataset").put("peer",server).put("identity",identity))
     check(marker.edit().putBoolean("synthetic-seed",true).commit());out.putString("result","seeded-v9-legacy")
    }else{
-    check(marker.getBoolean("synthetic-seed",false));check(ChatTransport(targetContext).url()==server)
+    check(marker.getBoolean("synthetic-seed",false));check(OfficeTransport(targetContext).url()==server)
     ChatStore(targetContext).use{check(it.conversations().map{c->c.id}==listOf("upgrade-fixture"))}
     val listener=ServerSocket(38671,8,java.net.InetAddress.getByName("127.0.0.1"));listener.soTimeout=20000
     val stop=java.util.concurrent.atomic.AtomicBoolean();val syncPosts=java.util.concurrent.atomic.AtomicInteger();var serverError:Throwable?=null

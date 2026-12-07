@@ -7,7 +7,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import nl.tader.toolkit.PopupRegistry
 
 /** Isolated emulator fixture only; Android retains the final install confirmation. */
@@ -20,7 +20,7 @@ object SprintUpdateChecks {
   fun await(label:String,test:()->Boolean){val end=SystemClock.uptimeMillis()+30000;while(true){var ok=false;ui{ok=test()};if(ok)return;check(SystemClock.uptimeMillis()<end){label};SystemClock.sleep(50)}}
   fun dialog()=PopupRegistry.active().lastOrNull() as? AlertDialog
   try{
-   ChatTransport(i.targetContext).configure(url,token);ui{AppUpdate.show(a);dialog()!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()}
+   OfficeTransport(i.targetContext).configure(url,token);ui{AppUpdate.show(a);dialog()!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()}
    await("Verified update dialog did not appear"){dialog()?.window?.decorView?.let{root->all(root).filterIsInstance<TextView>().any{it.text.toString().contains("Update beschikbaar")}}==true}
    ui{dialog()!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()}
    val end=SystemClock.uptimeMillis()+15000;var packageName=""

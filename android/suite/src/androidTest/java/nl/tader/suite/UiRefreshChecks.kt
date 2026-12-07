@@ -1,4 +1,6 @@
 package nl.tader.suite
+import nl.tader.chat.ChatApp
+import nl.tader.chat.ChatStore
 import android.app.Activity
 import android.app.Instrumentation
 import android.os.SystemClock
@@ -14,7 +16,7 @@ object UiRefreshChecks{
   fun ui(f:()->Unit){var failure:Throwable?=null;i.runOnMainSync{try{f()}catch(t:Throwable){failure=t}};failure?.let{throw it}}
   fun all(v:View):List<View> = listOf(v)+(if(v is ViewGroup)(0 until v.childCount).flatMap{all(v.getChildAt(it))}else emptyList())
   val host=a as EpocActivity;val old=UiStyle.current().id
-  check(!nl.tader.chat.ChatTransport(a).configured()){ "Use emulator without server credentials" }
+  check(!nl.tader.network.OfficeTransport(a).configured()){ "Use emulator without server credentials" }
   fun doc(kind:String,title:String,body:Any):org.json.JSONObject{val r=org.json.JSONObject().put("op","save").put("kind",kind).put("title",title).put("body",body).put("db",File(i.targetContext.filesDir,"pocket.sqlite").absolutePath);val out=org.json.JSONObject(String(nl.tader.bridge.Native.request(r.toString().toByteArray()),Charsets.UTF_8));check(out.getBoolean("ok"));return org.json.JSONObject().put("id",out.getJSONObject("value").getLong("id")).put("kind",kind).put("title",title).put("body",body)}
   doc("agenda","Mijn agenda",org.json.JSONArray().put(org.json.JSONObject().put("id","ui-meeting").put("date",java.time.LocalDate.now().toString()).put("time","09:00").put("text","Projectoverleg")).put(org.json.JSONObject().put("id","ui-task").put("date",java.time.LocalDate.now().toString()).put("text","Treinkaartje boeken").put("task",true)))
   val word=doc("word","Een reis met ruimte",org.json.JSONObject().put("text","Een reis met ruimte.\n\nEen klein toetsenbord, een helder hoofd.\nEn tijd voor de dingen die ertoe doen.\n\nDe trein vertrekt om negen uur. Op tafel ligt een notitieboek.\n\nMinder zoeken, meer maken."))
