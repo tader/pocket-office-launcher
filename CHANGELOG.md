@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 (2026-12-07)
+
+- Restore compact Chat chrome with viewport-aware unread and latest carets.
+- Keep App Store metadata available offline with shared server caching and bounded retries.
+- Preserve existing assets during automated release uploads.
+
 ## 0.2.3 (2026-12-07)
 
 - Find conversations with search-first navigation, unread filters and Next unread.
