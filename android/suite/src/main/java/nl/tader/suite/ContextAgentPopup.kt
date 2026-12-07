@@ -252,7 +252,7 @@ internal object ContextAgentPopup {
         ioPool.execute{try{
             AgentStore(owner).use{store->store.putSource(expected,selected);store.putSession(selected.scope(expected),store.session(selected.scope(expected),session)?:JSONObject().put("id",session).put("sourceId",selected.id).put("title",selected.label))}
             main.post{if(service!==owner||binding!=expected||pocketId!=session||viewGeneration!=generation)return@post
-                val intent=Intent(owner,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("app","Agent").putExtra("agentSessionId",session).putExtra("agentSourceId",selected.id).putExtra("agentProviderId",selected.providerId)
+                val intent=Intent(owner,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("app","Agent").putExtra("agentSessionId",session).putExtra("agentSourceId",selected.id).putExtra("agentProviderId",selected.providerId)
                 hide();owner.startActivity(intent)
             }
         }catch(_:Exception){main.post{updateStatus(UiStyle.label("Could not open this session. Try again.","Deze sessie kon niet worden geopend. Probeer opnieuw."))}}}
