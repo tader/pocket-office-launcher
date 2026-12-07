@@ -103,7 +103,7 @@ class ContextAgentControlsTest {
  }
  @Test fun claimedApprovalCannotBeSubmittedAgain(){
   val approval=AgentControl("run","approval","a",null,JSONObject().put("command","fixture command"))
-  render(listOf(approval),setOf(approval.identity));val buttons=views(slot).filterIsInstance<Button>();assertEquals(2,buttons.size);assertTrue(buttons.all{!it.isEnabled})
+  render(listOf(approval),setOf(approval.identity));val buttons=views(slot).filterIsInstance<Button>();assertEquals(2,buttons.size);assertTrue(buttons.all{!it.isEnabled});val minimum=(48*owner.resources.displayMetrics.density+.5f).toInt();assertTrue(buttons.all{it.minimumHeight>=minimum&&it.minimumWidth>=minimum})
  }
  @Test fun suggestedAnswerFillsDraftAndSurvivesRefresh(){
   val question=AgentControl("run","clarify","choice",1,JSONObject().put("question","Choose").put("choices",org.json.JSONArray().put("Option A").put("Option B")))
