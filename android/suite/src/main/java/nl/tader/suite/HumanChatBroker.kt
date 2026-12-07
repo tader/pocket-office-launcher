@@ -113,7 +113,7 @@ internal class HumanBrokerSession(private val context:Context,private val backen
   val id=a.optString("conversationId")
   if(op==Operation.ACTIVE&&id.isEmpty())return HumanBrokerProjection.fields(request("/v1/chat/active",a),"accepted")
   val c=human(try{request("/v1/chat/human-conversations/${segment(id)}")}catch(e:Exception){if(e.message=="server_http_404")error("chat_conversation_denied")else throw e});check(c.optString("id")==id){"chat_conversation_denied"}
-  backend.expectSource(source(c.getString("sourceId"),op in setOf(Operation.SEND,Operation.REACT)));if(op in setOf(Operation.SEND,Operation.REACT))check(c.optBoolean("canSend")&&c.optBoolean("enabled",true)){"chat_conversation_read_only"}
+  backend.expectSource(source(c.getString("sourceId"),op in setOf(Operation.SEND,Operation.REACT),requireEnabled=true));if(op in setOf(Operation.SEND,Operation.REACT))check(c.optBoolean("canSend")&&c.optBoolean("enabled",true)){"chat_conversation_read_only"}
   val base="/v1/chat/conversations/${segment(id)}"
   if(listOf("threadId","replyToId","messageId").any{a.optString(it).isNotEmpty()}){
    val top=request("$base/messages").getJSONArray("messages")

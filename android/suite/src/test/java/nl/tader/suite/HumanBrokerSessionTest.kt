@@ -64,4 +64,6 @@ class HumanBrokerSessionTest {
 
  @Test fun brokerAcceptsAReactionToAnExplicitlyNullTopLevelThread(){val backend=Backend();val binding=initialized(backend);backend.top=JSONArray().put(JSONObject().put("id","message").put("threadId",JSONObject.NULL));val result=HumanBrokerSession(context,backend).execute(Operation.REACT,JSONObject().put("opId","b704227b-7f64-4840-947a-ad7f26ad08f3").put("conversationId","c").put("messageId","message").put("emoji","+").put("remove",false),binding);assertEquals("accepted",result.getString("status"));assertEquals(1,backend.writes)}
 
+ @Test fun disabledHumanRowRemainsDiscoverableButCannotReachTheProviderReader(){val backend=Backend();val binding=initialized(backend);backend.sourceEnabled=false;val rows=HumanBrokerSession(context,backend).execute(Operation.CONVERSATIONS,JSONObject(),binding).getJSONArray("conversations");assertEquals(2,rows.length());try{HumanBrokerSession(context,backend).execute(Operation.HISTORY,JSONObject().put("conversationId","c"),binding);fail()}catch(e:IllegalStateException){assertEquals("chat_source_unavailable",e.message)};assertFalse(backend.paths.contains("/v1/chat/conversations/c/messages"))}
+
 }
