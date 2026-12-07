@@ -190,7 +190,7 @@ internal object ContextAgentPopup {
     private var draftRevision = 0L
     private var draftSession = ""
 
-    private fun saveSessionDraft(owner: AccessibilityService, text: String, cursor: Int) {
+    private fun saveSessionDraft(owner: android.content.Context, text: String, cursor: Int) {
         val selected = source ?: return
         val session = pocketId.ifEmpty { return }
         if (applyingDraft || draftLoading) return
