@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (2026-12-07)
+
+- Move human Chat into the separate Pocket Office Chat app; Core now hosts the Agent and its context popup.
+- Connect a compatible Chat app through an explicit, revocable setup consent and a narrow signature-protected broker.
+- Keep Office and GitHub credentials in Core and on the server; Chat starts with a fresh local store.
+- List standalone Chat in the App Store.
+
 ## 0.2.4 (2026-12-07)
 
 - Restore compact Chat chrome with viewport-aware unread and latest carets.
