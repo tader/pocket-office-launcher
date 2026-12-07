@@ -24,6 +24,6 @@ class HumanBrokerSetupRunner:Instrumentation() {
   nl.tader.agent.AgentStore(targetContext).use{store->store.putSource(binding,source);store.putSession(source.scope(binding),JSONObject().put("id","agent-session").put("sourceId",source.id).put("title","Review a synthetic document"));store.saveDraft(source.scope(binding),"agent-session","A synthetic agent draft",10)}
   targetContext.getSharedPreferences("agent-ui",0).edit().putString("source",source.id).putString("provider",source.providerId).putString("session","agent-session").commit()
   targetContext.getSharedPreferences("context-agent-popup",0).edit().putString("binding",binding).putString("contextSessionId","synthetic-context").putString("pocketSessionId","agent-session").putString("nativeSessionId","synthetic-remote-session").putString("sourceId",source.id).commit()
-  result.putString("result","Synthetic Core enrollment ready; explicit Chat consent still required");finish(-1,result)
+  result.putString("result","Synthetic Core and Agent fixtures ready; no credentials exported");finish(-1,result)
  }catch(e:Exception){result.putString("error",e.toString());finish(1,result)}}
 }

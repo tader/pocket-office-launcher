@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.*
 import nl.tader.agent.ContextAgentClient
@@ -155,7 +156,7 @@ internal object ContextAgentPopup {
         if(session.isBlank())return
         val expected=binding
         ioPool.execute{try{
-            AgentStore(owner).use{store->store.putSource(expected,selected);store.putSession(selected.scope(expected),JSONObject().put("id",session).put("sourceId",selected.id).put("title",nativeSessionId.ifBlank{session}))}
+            AgentStore(owner).use{store->store.putSource(expected,selected);store.putSession(selected.scope(expected),store.session(selected.scope(expected),session)?:JSONObject().put("id",session).put("sourceId",selected.id).put("title",selected.label))}
             main.post{if(service!==owner||binding!=expected||pocketId!=session)return@post
                 val intent=Intent(owner,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("app","Agent").putExtra("agentSessionId",session).putExtra("agentSourceId",selected.id).putExtra("agentProviderId",selected.providerId)
                 hide();owner.startActivity(intent)
@@ -333,8 +334,18 @@ internal object ContextAgentPopup {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER }
+        ).apply { gravity = Gravity.CENTER;softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE }
         try { wm.addView(card, params); layer = card; input?.requestFocus() } catch (_: Exception) { layer = null; service = null; return }
+        val desired=(owner.resources.displayMetrics.heightPixels*.84f).toInt()
+        fun fit(top:Int,bottom:Int){val (y,height)=popupWindowBounds(owner.resources.displayMetrics.heightPixels,top,bottom,desired)
+            if(params.height==height&&params.gravity==(Gravity.TOP or Gravity.CENTER_HORIZONTAL)&&params.y==y)return
+            params.height=height;params.gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL;params.y=y
+            card.post{if(layer===card)runCatching{wm.updateViewLayout(card,params)}}
+        }
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            card.setOnApplyWindowInsetsListener{_,insets->val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());val ime=insets.getInsets(WindowInsets.Type.ime());fit(bars.top,maxOf(bars.bottom,ime.bottom));insets}
+            card.requestApplyInsets()
+        }else card.viewTreeObserver.addOnGlobalLayoutListener{if(layer===card){val frame=android.graphics.Rect();card.getWindowVisibleDisplayFrame(frame);fit(frame.top,(owner.resources.displayMetrics.heightPixels-frame.bottom).coerceAtLeast(0))}}
         loadSources()
         if (restoreDraft) updateStatus("Concept hersteld. Controleer de uitkomst van de vorige aanvraag voordat je opnieuw verstuurt.")
         if (contextId.isNotEmpty()) recoverSession()
