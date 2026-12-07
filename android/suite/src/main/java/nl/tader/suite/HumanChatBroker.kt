@@ -24,7 +24,7 @@ class HumanChatBroker:ContentProvider() {
    val args=JSONObject(raw);HumanChatProtocol.validate(op,args)
    session=HumanBrokerSession(requireNotNull(context));val result=session!!.execute(op,args,extras.getString("binding").orEmpty()).toString()
    check(result.toByteArray(Charsets.UTF_8).size<=HumanChatProtocol.MAX_BYTES){"chat_reply_too_large"};putString("payload",result)
-  }catch(e:Exception){val code=e.message?.takeIf{it.matches(Regex("(?:chat|server)_[a-z0-9_]{1,80}"))}?:"chat_operation_failed";putString("error",code);putString("delivery",if(session?.writeAdmitted!=true)"NOT_DISPATCHED"else if(code.matches(Regex("server_http_4[0-9]{2}")))"REJECTED"else "UNKNOWN")}}
+  }catch(e:Exception){val code=e.message?.takeIf{it.matches(Regex("(?:chat|server)_[a-z0-9_]{1,80}"))}?:"chat_operation_failed";putString("error",code);putString("delivery",humanFailureDelivery(session?.writeAdmitted==true))}}
  }
  override fun query(uri:Uri,projection:Array<out String>?,selection:String?,selectionArgs:Array<out String>?,sortOrder:String?):Cursor?=throw UnsupportedOperationException()
  override fun getType(uri:Uri):String?=null
@@ -33,11 +33,14 @@ class HumanChatBroker:ContentProvider() {
  override fun update(uri:Uri,values:ContentValues?,selection:String?,selectionArgs:Array<out String>?):Int=throw UnsupportedOperationException()
 }
 
+internal fun humanFailureDelivery(admitted:Boolean)=if(admitted)"UNKNOWN"else "NOT_DISPATCHED"
+
 /** Internal test seam. This is never exposed through IPC. */
 internal interface HumanBrokerBackend {
  val configured:Boolean;val binding:String;val server:String
  fun request(expected:String,path:String,body:JSONObject?,admit:()->Unit):JSONObject
  fun expectDataset(identity:JSONObject){}
+ fun expectSource(source:JSONObject){}
  fun proof(identity:JSONObject):JSONObject
  fun admit(expected:String,authorization:()->Unit)
 }
@@ -47,6 +50,7 @@ internal class CoreHumanBackend(private val context:Context):HumanBrokerBackend 
  override val configured get()=transport.configured();override val binding get()=transport.bindingKey();override val server get()=transport.url()
  override fun request(expected:String,path:String,body:JSONObject?,admit:()->Unit)=transport.exchangeBound(expected,path,body,admit,conditions)
  override fun expectDataset(identity:JSONObject){conditions=mapOf("X-Pocket-Dataset" to identity.getString("datasetId"),"X-Pocket-Generation" to identity.getString("generation"))}
+ override fun expectSource(source:JSONObject){conditions=conditions+mapOf("X-Pocket-Human-Source" to source.getString("id"),"X-Pocket-Human-Connection" to source.getString("connectionId"))}
  override fun admit(expected:String,authorization:()->Unit)=transport.withBindingKey(expected,authorization)
  override fun proof(identity:JSONObject):JSONObject {
   val done=java.util.concurrent.CountDownLatch(1);var result:JSONObject?=null
@@ -72,11 +76,12 @@ internal object HumanBrokerProjection {
 internal object HumanThreadPolicy {
  fun validate(args:JSONObject,top:JSONArray,threadRows:JSONArray?) {
   fun rows(a:JSONArray)=(0 until a.length()).map{a.getJSONObject(it)}
-  val thread=args.optString("threadId");val topRows=rows(top)
-  if(thread.isNotEmpty())check(topRows.any{it.optString("id")==thread||it.optString("threadId")==thread}){"chat_target_not_in_recent_history"}
+  fun id(v:JSONObject,key:String)=if(v.isNull(key))""else v.optString(key)
+  val thread=id(args,"threadId");val topRows=rows(top)
+  if(thread.isNotEmpty())check(topRows.any{it.optString("id")==thread||id(it,"threadId")==thread}){"chat_target_not_in_recent_history"}
   val selected=if(thread.isEmpty())topRows else rows(threadRows?:JSONArray())+topRows.filter{it.optString("id")==thread}
   for(key in listOf("replyToId","messageId")){val target=args.optString(key);if(target.isEmpty())continue
-   check(selected.any{it.optString("id")==target&&(if(thread.isEmpty())it.optString("threadId").isEmpty()else it.optString("threadId")==thread||it.optString("id")==thread)}){"chat_thread_target_mismatch"}
+   check(selected.any{it.optString("id")==target&&(if(thread.isEmpty())id(it,"threadId").isEmpty()else id(it,"threadId")==thread||it.optString("id")==thread)}){"chat_thread_target_mismatch"}
   }
  }
 }
@@ -97,21 +102,22 @@ internal class HumanBrokerSession(private val context:Context,private val backen
   check(expected==binding){"chat_binding_changed"}
   val inventory=request("/v1/chat/sources").getJSONArray("sources")
   val sources=(0 until inventory.length()).map{inventory.getJSONObject(it)}.filter{it.optString("kind")=="human"}.associateBy{it.getString("id")}
-  fun source(id:String,writable:Boolean=false):JSONObject {val s=sources[id]?:error("chat_source_denied");check(s.optBoolean("enabled",true)&&(!writable||s.optBoolean("canSend"))){"chat_source_unavailable"};return s}
-  fun human(c:JSONObject):JSONObject{check(c.optString("kind")=="human"){"chat_conversation_denied"};val s=source(c.optString("sourceId"));check(c.optString("connectionId")==s.optString("connectionId")){"chat_conversation_denied"};return c}
+  fun source(id:String,writable:Boolean=false,requireEnabled:Boolean=false):JSONObject {val s=sources[id]?:error("chat_source_denied");check((!writable&&!requireEnabled||s.optBoolean("enabled",true))&&(!writable||s.optBoolean("canSend"))){"chat_source_unavailable"};return s}
+  fun human(c:JSONObject):JSONObject{check(c.optString("kind")=="human"){"chat_conversation_denied"};val s=source(c.optString("sourceId"));check(c.optString("connectionId")==s.optString("connectionId")){"chat_conversation_denied"};return JSONObject(c.toString()).apply{if(!s.optBoolean("enabled",true)){put("enabled",false);put("canSend",false)}}}
   fun sourceProjection(s:JSONObject)=HumanBrokerProjection.fields(s,"id","label","kind","connectionId","contract","enabled","canSend")
   if(op==Operation.SOURCES)return JSONObject().put("sources",JSONArray(sources.values.map(::sourceProjection)))
   if(op==Operation.STATE){val state=request("/v1/live/state");val connections=sources.values.map{it.optString("connectionId")}.toSet();val rows=state.optJSONArray("sources")?:JSONArray();return JSONObject().put("sources",JSONArray((0 until rows.length()).map{rows.getJSONObject(it)}.filter{it.optString("connectionId") in connections}.map{HumanBrokerProjection.fields(it,"connectionId","status","nextAllowed")})).put("upstream",state.optJSONObject("upstream")?.let{HumanBrokerProjection.fields(it,"status","nextAllowed")}?:JSONObject()).put("protocol",1)}
   if(op==Operation.CONVERSATIONS){val page=request("/v1/chat/human-conversations"+query(a,"cursor" to "before"));return HumanBrokerProjection.page(page,"conversations"){HumanBrokerProjection.conversation(human(it))}}
-  if(op==Operation.DISCOVER){val id=a.getString("sourceId");source(id);val page=request("/v1/chat/sources/${segment(id)}/conversations"+query(a,"cursor" to "cursor"));return HumanBrokerProjection.page(page,"conversations"){check(it.optString("sourceId")==id){"chat_source_denied"};HumanBrokerProjection.conversation(human(it))}}
-  if(op==Operation.OPEN){source(a.getString("sourceId"),true);val c=request("/v1/chat/conversations",a);check(c.optString("sourceId")==a.getString("sourceId")){"chat_source_denied"};return HumanBrokerProjection.conversation(human(c))}
+  if(op==Operation.DISCOVER){val id=a.getString("sourceId");backend.expectSource(source(id,requireEnabled=true));val page=request("/v1/chat/sources/${segment(id)}/conversations"+query(a,"cursor" to "cursor"));return HumanBrokerProjection.page(page,"conversations"){check(it.optString("sourceId")==id){"chat_source_denied"};HumanBrokerProjection.conversation(human(it))}}
+  if(op==Operation.OPEN){backend.expectSource(source(a.getString("sourceId"),true));val c=request("/v1/chat/conversations",a);check(c.optString("sourceId")==a.getString("sourceId")){"chat_source_denied"};return HumanBrokerProjection.conversation(human(c))}
   val id=a.optString("conversationId")
   if(op==Operation.ACTIVE&&id.isEmpty())return HumanBrokerProjection.fields(request("/v1/chat/active",a),"accepted")
-  val c=human(request("/v1/chat/human-conversations/${segment(id)}"));check(c.optString("id")==id){"chat_conversation_denied"}
-  source(c.getString("sourceId"),op in setOf(Operation.SEND,Operation.REACT));if(op in setOf(Operation.SEND,Operation.REACT))check(c.optBoolean("canSend")&&c.optBoolean("enabled",true)){"chat_conversation_read_only"}
+  val c=human(try{request("/v1/chat/human-conversations/${segment(id)}")}catch(e:Exception){if(e.message=="server_http_404")error("chat_conversation_denied")else throw e});check(c.optString("id")==id){"chat_conversation_denied"}
+  backend.expectSource(source(c.getString("sourceId"),op in setOf(Operation.SEND,Operation.REACT)));if(op in setOf(Operation.SEND,Operation.REACT))check(c.optBoolean("canSend")&&c.optBoolean("enabled",true)){"chat_conversation_read_only"}
   val base="/v1/chat/conversations/${segment(id)}"
   if(listOf("threadId","replyToId","messageId").any{a.optString(it).isNotEmpty()}){
    val top=request("$base/messages").getJSONArray("messages")
+   HumanThreadPolicy.validate(HumanBrokerProjection.fields(a,"threadId"),top,null)
    val threadRows=if(a.optString("threadId").isNotEmpty())request("$base/messages"+query(a,"threadId" to "threadId")).getJSONArray("messages")else null
    HumanThreadPolicy.validate(a,top,threadRows)
   }
