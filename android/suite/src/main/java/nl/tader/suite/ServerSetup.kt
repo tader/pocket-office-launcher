@@ -15,7 +15,7 @@ object ServerSetup{
   OfficeSync.pauseForSetup{
    val url=EditText(context).apply{setSingleLine(true);setText(transport.url());hintUi("https://server");descriptionUi("Server URL")}
    val token=EditText(context).apply{setSingleLine(true);inputType=129;hintUi("Apparaattoken");descriptionUi("Apparaattoken")}
-   val panel=LinearLayout(context).apply{orientation=1;addView(url);addView(token)}
+   val panel=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;addView(url);addView(token)}
    val info=TextView(context).apply{textUi("Controleer de server voordat je verbindt. Verhuizen kan alleen binnen dezelfde dataset.")};panel.addView(info)
    val dialog=EpocDialogBuilder(context).titleUi("Eigen server").setView(panel).positiveUi("Server controleren",null).negativeUi("Annuleren",null).createUi()
    dialog.setOnDismissListener{OfficeSync.suspended=wasOffice;FeedbackSync.suspended=wasFeedback;LiveSync.resume(host);OfficeSync.authenticationBlocked=false;LiveUpdates.authenticationBlocked=false;OfficeSync.request(0);FeedbackSync.run(context)}
