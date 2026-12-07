@@ -31,7 +31,7 @@ class ContextAdmissionTransportShadow {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[27],shadows=[ContextAdmissionTransportShadow::class],instrumentedPackages=["nl.tader.chat"])
+@Config(sdk=[27],shadows=[ContextAdmissionTransportShadow::class],instrumentedPackages=["nl.tader.agent"])
 class ContextSessionRetryTest {
  private val popup=ContextAgentPopup
  private fun set(name:String,value:Any?){popup.javaClass.getDeclaredField(name).apply{isAccessible=true}.set(popup,value)}
@@ -46,7 +46,8 @@ class ContextSessionRetryTest {
   try{
    set("service",owner);set("binding","fixture");set("contextId","");set("pocketId","");set("captureOp","");set("sendingOp","");set("unresolvedRunOp","")
    set("sessionCheckPending",false);set("createInFlight",false);set("sendInFlight",false);set("sourcesLoading",false);set("sourcesLoaded",true)
-   val source=AgentSource("source","Agent","profile","connection","backend",true,true,JSONObject())
+   val source=AgentSource("source","Agent","profile","connection","backend",true,true,JSONObject().put("transport","hermes-rest-v1"))
+   set("providerCapabilities",JSONObject().put("hermesProtocol",1).put("contextAgentProtocol",1));set("draftLoading",false)
    set("source",source);set("sources",listOf(source));set("input",field);set("status",TextView(owner));set("screenshotToggle",null)
    set("suppliedCapture",JSONObject().put("version",1).put("captureId",java.util.UUID.randomUUID().toString()).put("app","System").put("context",JSONObject().put("label","Fixture")))
    send()
@@ -63,7 +64,7 @@ class ContextSessionRetryTest {
    assertEquals("hi",ContextAdmissionTransportShadow.messages.single().getString("input"))
    assertEquals("",field.text.toString());assertEquals(2,ContextAdmissionTransportShadow.admissions.size)
   }finally{
-   set("service",null);set("input",null);set("status",null);set("source",null);set("sources",emptyList<AgentSource>());set("contextId","");set("pocketId","");set("captureOp","");set("sendingOp","");set("suppliedCapture",null)
+   set("service",null);set("input",null);set("status",null);set("source",null);set("providerCapabilities",JSONObject());set("sources",emptyList<AgentSource>());set("contextId","");set("pocketId","");set("captureOp","");set("sendingOp","");set("suppliedCapture",null)
    (get("polling") as?Runnable)?.let{Handler(Looper.getMainLooper()).removeCallbacks(it)};set("polling",null)
    set("viewGeneration",(get("viewGeneration") as Long)+1);prefs.edit().clear().commit()
   }
