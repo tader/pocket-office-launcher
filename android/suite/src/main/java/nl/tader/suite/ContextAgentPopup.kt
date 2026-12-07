@@ -454,9 +454,10 @@ internal object ContextAgentPopup {
                 if (layer !== card) return@postOnAnimation
                 card.getWindowVisibleDisplayFrame(visible)
                 val metrics = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { wm.maximumWindowMetrics }.getOrNull() else null
-                val displayHeight = metrics?.bounds?.height()?.takeIf { it > 0 } ?: owner.resources.displayMetrics.heightPixels
+                val bounds = if (android.os.Build.VERSION.SDK_INT >= 30) metrics?.bounds else null
+                val displayHeight = bounds?.height()?.takeIf { it > 0 } ?: owner.resources.displayMetrics.heightPixels
                 if (displayHeight <= 0) return@postOnAnimation
-                val displayTop = metrics?.bounds?.top ?: 0
+                val displayTop = bounds?.top ?: 0
                 var parentTop = 0
                 var insetBottom = 0
                 if (android.os.Build.VERSION.SDK_INT >= 30) {
