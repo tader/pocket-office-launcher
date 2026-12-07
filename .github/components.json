@@ -1,7 +1,7 @@
 {
   "pocket-office-agenda": "9dbe1a2b8fe314b1e24a7b355def2807d15f0dac",
   "pocket-office-browser": "810bb12e96e5395d2ce9ec907fd199f869df555f",
-  "pocket-office-chat": "68e149c5c5c5b47d95cd6086b7bacd497b38c069",
+  "pocket-office-chat": "cbfd7948cc73ce066525770e7eceffdb8ccca819",
   "pocket-office-core": "dbeaa0b35bb7bd1ba9650f0e2b8edb2ed9b175f8",
   "pocket-office-email": "54b300be4b4154c476afccf8b78e2b8d217b8e21",
   "pocket-office-freecell": "4db75cca446ddfd95f632aef938d4838f5c7044a",
@@ -11,6 +11,6 @@
   "pocket-office-sheet": "337288867a396556a78ed47c4eeb577eba2758cb",
   "pocket-office-ssh": "59081c46104dfc1cefade94badf9d5619f0af22d",
   "pocket-office-system": "78754d9a6ae321d17e8772c52be567aaf96ab698",
-  "pocket-office-toolkit": "482e01376a305c8bbb5632cb5625fb18e13220c2",
+  "pocket-office-toolkit": "c5c1530e966ea248b51c982d0668221de67a954a",
   "pocket-office-word": "6fd9ff348b701ae5a6df99fccbdbe96c661e0fc9"
 }

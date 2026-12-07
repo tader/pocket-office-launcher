@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 (2026-12-07)
+
+- Find conversations with search-first navigation, unread filters and Next unread.
+- Switch chats consistently with keyboard and touch while retaining drafts and reading position.
+- Navigate to First unread and Jump to latest, with unread dividers and clear history recovery states.
+- Keep conversation controls usable in compact layouts and while composing with the software keyboard.
+
 ## 0.2.2 (2026-12-05)
 
 - Move Chat unread-count aggregation off the UI thread, retaining snapshots while counts refresh.
