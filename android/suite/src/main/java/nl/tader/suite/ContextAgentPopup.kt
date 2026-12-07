@@ -1026,7 +1026,7 @@ internal object ContextAgentPopup {
                 }
             }
             val row = LinearLayout(owner)
-            fun button(label: String, choice: String) { row.addView(Button(owner).apply { text = label; isAllCaps = false; isEnabled = control.identity !in claimed; setOnClickListener {
+            fun button(label: String, choice: String) { row.addView(Button(owner).apply { text = label; isAllCaps = false; minHeight = (48*resources.displayMetrics.density).toInt(); minimumHeight = minHeight; minWidth = minHeight; minimumWidth = minHeight; isEnabled = control.identity !in claimed; setOnClickListener {
                 val answer = field?.text?.toString().orEmpty(); if (field != null && answer.isBlank()) { field.requestFocus(); return@setOnClickListener }
                 for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = false
                 submitAgentControl(control, selected, expected, session, answer, choice, draftKey)

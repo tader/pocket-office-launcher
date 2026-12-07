@@ -26,7 +26,7 @@ internal fun applyPopupTheme(root:View){
   when(v.tag){"popup-root"->v.background=shape(t.paper,t.ink);"popup-surface"->v.setBackgroundColor(t.surface);"popup-message-user"->v.background=shape(t.selection,t.selection);"popup-message-agent"->v.background=shape(t.surface,t.surface);"popup-paper"->v.background=shape(t.paper,t.border)}
   when(v){
    is CompoundButton->{v.setTextColor(t.ink);v.buttonTintList=ColorStateList.valueOf(t.accent)}
-   is Button->{if(v.tag !in setOf("context-new","context-close","context-send","context-open-agent")){v.textSize=12f;v.minHeight=dp(28);v.minimumHeight=dp(28);v.minWidth=0;v.minimumWidth=0;v.setPadding(dp(8),dp(2),dp(8),dp(2));v.isAllCaps=false};v.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(t.disabled,t.ink)));v.background=controlBackground();v.stateListAnimator=null}
+   is Button->{if(v.tag !in setOf("context-new","context-close","context-send","context-open-agent")){v.textSize=12f;v.minHeight=dp(48);v.minimumHeight=dp(48);v.minWidth=0;v.minimumWidth=0;v.setPadding(dp(8),dp(2),dp(8),dp(2));v.isAllCaps=false};v.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(t.disabled,t.ink)));v.background=controlBackground();v.stateListAnimator=null}
    is Spinner->v.backgroundTintList=ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(t.disabled,t.ink))
    is EditText->{v.setTextColor(t.ink);v.setHintTextColor(t.muted);v.backgroundTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf()),intArrayOf(t.accent,t.muted))}
    is TextView->v.setTextColor(t.ink)
