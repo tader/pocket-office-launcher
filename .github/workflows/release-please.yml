@@ -75,4 +75,4 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
         RELEASE_TAG: ${{ needs.release.outputs.tag_name }}
-      run: gh release upload "$RELEASE_TAG" dist/* --clobber
+      run: gh release upload "$RELEASE_TAG" dist/*
