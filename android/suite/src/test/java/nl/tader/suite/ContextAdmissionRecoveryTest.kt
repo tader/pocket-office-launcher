@@ -42,6 +42,7 @@ class ContextAdmissionRecoveryTest {
   val reader=source("reader")
   val old=source("hermes-rest-v1")
   var reads=0
+  var receiptCalls=0
   val io=object:AgentIo{
    override fun binding()="binding"
    override fun configured()=true
@@ -53,7 +54,7 @@ class ContextAdmissionRecoveryTest {
     reads++
     return JSONObject().put("status","uncertain")
    }
-   override fun reconcile(binding:String,operation:String):JSONObject=error("Unexpected receipt request")
+   override fun reconcile(binding:String,operation:String):JSONObject { receiptCalls++;return JSONObject() }
   }
   val adapter=object:AgentProvider by HermesProvider(){
    override val id="reader"
@@ -69,6 +70,7 @@ class ContextAdmissionRecoveryTest {
   assertSame(extension,registry.contextExtension(io,capabilities,selected))
   assertNull(recoverContextAdmission(extension,"binding","operation",canReconcile=false))
   assertEquals(1,reads)
+  assertEquals(0,receiptCalls)
  }
  @Test fun uncertainAdmissionIsCheckedWithoutAWrite(){
   val paths=mutableListOf<String>();var status="uncertain"

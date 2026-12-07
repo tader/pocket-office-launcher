@@ -41,6 +41,27 @@ import java.security.MessageDigest
 import android.util.Base64
 
 /** A service-owned, cross-app chat surface. It never launches or foregrounds Pocket Office. */
+/**
+ * Clip to the display-level insets and the visible frame reported for this window. Invalid
+ * frames can arrive before attachment or during rotation and should not constrain the panel.
+ */
+internal fun contextPopupPlacement(
+    displayHeight: Int,
+    parentTop: Int,
+    insetBottom: Int,
+    visibleTop: Int,
+    visibleBottom: Int,
+    desiredHeight: Int
+): Pair<Int, Int> {
+    val topLimit = parentTop.coerceIn(0, displayHeight - 1)
+    val bottomLimit = (displayHeight - insetBottom).coerceIn(topLimit + 1, displayHeight)
+    val frameTop = maxOf(topLimit, visibleTop)
+    val frameBottom = minOf(bottomLimit, visibleBottom)
+    val (top, bottom) = if (frameTop < frameBottom) frameTop to frameBottom else topLimit to bottomLimit
+    val (y, height) = popupWindowBounds(displayHeight, top, displayHeight - bottom, desiredHeight)
+    return (y - topLimit) to height
+}
+
 internal object ContextAgentPopup {
     private val main = Handler(Looper.getMainLooper())
     private val providers = AgentProviderRegistry.DEFAULT
@@ -269,7 +290,7 @@ internal object ContextAgentPopup {
         polling?.let(main::removeCallbacks); polling = null; stopAgentStream()
         contextId = id; pocketId = ""; nativeSessionId = ""; selectedRunId = ""; runBarView?.visibility = View.GONE; historyBarView?.visibility = View.GONE; activityStatus?.visibility = View.GONE; (activityDetails?.parent as? View)?.visibility = View.GONE; source = selected; unresolvedRunOp = ""; sendingOp = ""; sendingText = ""; sendingScreenshot = null
         val prefs = owner.getSharedPreferences("context-agent-popup", 0)
-        prefs.edit().putString("contextSessionId", id).putString("sourceId", sourceId).putString("providerId", selected.providerId).putString("providerBinding", binding).remove("pocketSessionId").remove("nativeSessionId").remove("sendingOp").remove("sendingText").remove("sendingScreenshot").remove("sendingDraftRevision").apply()
+        prefs.edit().putString("contextSessionId", id).putString("sourceId", sourceId).putString("providerId", selected.providerId).putString("providerBinding", binding).putString("providerSourceScope", selected.scope(binding)).remove("pocketSessionId").remove("nativeSessionId").remove("sendingOp").remove("sendingText").remove("sendingScreenshot").remove("sendingDraftRevision").apply()
         draftLoading=false; draftSession=""; input?.setText(prefs.getString("draft:$id", "")); sourcePicker?.setSelection(sources.indexOf(selected)); sourcePicker?.isEnabled = false
         confirmSlot?.removeAllViews(); confirmSlot?.visibility = View.GONE; proposalSlot?.removeAllViews(); proposals = emptyList(); log?.removeAllViews(); renderedRows = null; historyRows = emptyList(); partialResponse = ""; historyOffset = 0; historyMore = false
         activeRun = ""; stopButton?.isEnabled = false; agentControls?.removeAllViews(); (agentControls?.parent as? View)?.visibility = View.GONE; controlKeys = emptyList()
@@ -405,24 +426,65 @@ internal object ContextAgentPopup {
         val card = createCard(owner,prefs)
 
         val wm = owner.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
+        val desired = (owner.resources.displayMetrics.heightPixels * .84f).toInt()
         val params = WindowManager.LayoutParams(
             (owner.resources.displayMetrics.widthPixels * .70f).toInt(),
-            (owner.resources.displayMetrics.heightPixels * .84f).toInt(),
+            desired,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER;softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE }
-        try { wm.addView(card, params); layer = card; input?.requestFocus() } catch (_: Exception) { layer = null; service = null; return }
-        val desired=(owner.resources.displayMetrics.heightPixels*.84f).toInt()
-        fun fit(top:Int,bottom:Int){val (y,height)=popupWindowBounds(owner.resources.displayMetrics.heightPixels,top,bottom,desired)
-            if(params.height==height&&params.gravity==(Gravity.TOP or Gravity.CENTER_HORIZONTAL)&&params.y==y)return
-            params.height=height;params.gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL;params.y=y
-            card.post{if(layer===card)runCatching{wm.updateViewLayout(card,params)}}
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                setFitInsetsTypes(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                setFitInsetsIgnoringVisibility(false)
+            }
         }
-        if(android.os.Build.VERSION.SDK_INT>=30){
-            card.setOnApplyWindowInsetsListener{_,insets->val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());val ime=insets.getInsets(WindowInsets.Type.ime());fit(bars.top,maxOf(bars.bottom,ime.bottom));insets}
+        try { wm.addView(card, params); layer = card; input?.requestFocus() } catch (_: Exception) { layer = null; service = null; return }
+
+        val visible = android.graphics.Rect()
+        val offsets = IntArray(2)
+        var resizeQueued = false
+        fun queueResize() {
+            if (resizeQueued || layer !== card) return
+            resizeQueued = true
+            card.postOnAnimation {
+                resizeQueued = false
+                if (layer !== card) return@postOnAnimation
+                card.getWindowVisibleDisplayFrame(visible)
+                val metrics = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { wm.maximumWindowMetrics }.getOrNull() else null
+                val displayHeight = metrics?.bounds?.height()?.takeIf { it > 0 } ?: owner.resources.displayMetrics.heightPixels
+                if (displayHeight <= 0) return@postOnAnimation
+                val displayTop = metrics?.bounds?.top ?: 0
+                var parentTop = 0
+                var insetBottom = 0
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    // Local overlay insets measure intersections with the card. Query display
+                    // bounds so a keyboard beneath the shrunken card stays accounted for.
+                    val insets = runCatching { metrics?.windowInsets }.getOrNull()
+                    val bars = insets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    parentTop = bars?.top ?: 0
+                    insetBottom = maxOf(bars?.bottom ?: 0, insets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0)
+                    val overlap = card.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+                    if (overlap > 0) {
+                        card.getLocationOnScreen(offsets)
+                        insetBottom = maxOf(insetBottom, displayHeight - (offsets[1] - displayTop + card.height - overlap))
+                    }
+                }
+                val (y, height) = contextPopupPlacement(displayHeight, parentTop, insetBottom, visible.top - displayTop, visible.bottom - displayTop, desired)
+                if (params.y == y && params.height == height) return@postOnAnimation
+                params.y = y
+                params.height = height
+                runCatching { wm.updateViewLayout(card, params) }
+            }
+        }
+        card.viewTreeObserver.addOnGlobalLayoutListener { queueResize() }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            card.setOnApplyWindowInsetsListener { _, insets -> queueResize(); insets }
             card.requestApplyInsets()
-        }else card.viewTreeObserver.addOnGlobalLayoutListener{if(layer===card){val frame=android.graphics.Rect();card.getWindowVisibleDisplayFrame(frame);fit(frame.top,(owner.resources.displayMetrics.heightPixels-frame.bottom).coerceAtLeast(0))}}
+        }
+        queueResize()
         loadSources()
         updateComposerAvailability()
         if (restoreDraft) updateStatus("Concept hersteld. Controleer de uitkomst van de vorige aanvraag voordat je opnieuw verstuurt.")
@@ -537,9 +599,11 @@ internal object ContextAgentPopup {
         val prefs = owner.getSharedPreferences("context-agent-popup", 0)
         val pinned = contextId.isNotEmpty() || captureOp.isNotEmpty()
         val savedBinding = prefs.getString("providerBinding", binding)
-        source = if (pinned && savedBinding != binding) null else
-            contextSource(found, prefs.getString("providerId", "").orEmpty(), prefs.getString("sourceId", "").orEmpty())
-                ?: if (pinned) null else found.firstOrNull()
+        val savedScope = prefs.getString("providerSourceScope", null)
+        val restored = contextSource(found, prefs.getString("providerId", "").orEmpty(), prefs.getString("sourceId", "").orEmpty())
+        source = if (pinned) restored?.takeIf {
+            savedBinding == binding && (savedScope == null || savedScope == it.scope(binding))
+        } else restored ?: found.firstOrNull()
         sourcePicker?.onItemSelectedListener = null
         val names = found.map { "${it.label} · ${it.profile}" }
         sourcePicker?.adapter = object : ArrayAdapter<String>(owner, android.R.layout.simple_spinner_dropdown_item, names) {
@@ -592,7 +656,7 @@ internal object ContextAgentPopup {
         val retryingCreate = captureOp.isNotEmpty()
         val createNew = forceNew && !retryingCreate
         val op = if (retryingCreate) captureOp else UUID.randomUUID().toString()
-        captureOp = op; prefs.edit().putString("captureOp", op).putString("sourceId", selected.id).putString("providerId", selected.providerId).putString("providerBinding", binding).apply()
+        captureOp = op; prefs.edit().putString("captureOp", op).putString("sourceId", selected.id).putString("providerId", selected.providerId).putString("providerBinding", binding).putString("providerSourceScope", selected.scope(binding)).apply()
         sourcePicker?.isEnabled = false
         val bindingAtStart = binding; val generation = viewGeneration
         val savedCapture = prefs.getString("capturePayload", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -633,7 +697,7 @@ internal object ContextAgentPopup {
         val currentDraft = input?.text?.toString().orEmpty().ifEmpty { prefs.getString("draft:", "").orEmpty() }
         contextId = op; pocketId = nextId; openFullButton?.visibility=View.VISIBLE; nativeSessionId = native; runBarView?.visibility = if (supportsRuns(selected)) View.VISIBLE else View.GONE; historyBarView?.visibility = if (supports(AgentCapability.HISTORY, selected)) View.VISIBLE else View.GONE
         captureOp = ""; newSessionButton?.visibility = View.VISIBLE
-        val edit = prefs.edit().putString("contextSessionId", contextId).putString("pocketSessionId", pocketId).putString("nativeSessionId", nativeSessionId).putString("sourceId", selected.id).putString("providerId", selected.providerId).putString("providerBinding", binding).remove("captureOp").remove("capturePayload")
+        val edit = prefs.edit().putString("contextSessionId", contextId).putString("pocketSessionId", pocketId).putString("nativeSessionId", nativeSessionId).putString("sourceId", selected.id).putString("providerId", selected.providerId).putString("providerBinding", binding).putString("providerSourceScope", selected.scope(binding)).remove("captureOp").remove("capturePayload")
         if (oldContext.isEmpty() && !createNew) edit.putString("draft:$contextId", currentDraft).remove("draft:")
         edit.apply(); confirmSlot?.removeAllViews(); confirmSlot?.visibility = View.GONE
         if (createNew) { input?.setText(""); prefs.edit().putString("draft:$contextId", "").apply(); log?.removeAllViews(); renderedRows = null }
@@ -668,7 +732,7 @@ internal object ContextAgentPopup {
     }
 
     private fun recoverSession() {
-        val owner = service ?: return; val expected = binding; val id = contextId; val generation = viewGeneration; val pendingOp = sendingOp; val transport = AgentTransport(owner)
+        val owner = service ?: return; val expected = binding; val id = contextId; val generation = viewGeneration; val pendingOp = sendingOp; val expectedPocket = pocketId; val transport = AgentTransport(owner)
         val selected = source ?: return
         val prefs = owner.getSharedPreferences("context-agent-popup", 0)
         val pendingRevision = prefs.getLong("sendingDraftRevision", 0L)
@@ -680,13 +744,16 @@ internal object ContextAgentPopup {
             }
             val envelope = readContextSession()
             val n = envelope.optJSONObject("native")?.optString("sessionId").orEmpty(); val pocket = envelope.optString("id")
+            require(pocket.isNotEmpty() && (expectedPocket.isEmpty() || pocket == expectedPocket))
             val unresolved = envelope.optJSONObject("unresolvedRun")?.optString("opId").orEmpty().ifEmpty { pendingOp }
             val resolution = if (unresolved.isNotEmpty() && supports(AgentCapability.RECEIPTS, selected)) runCatching { context.reconcile(expected,unresolved).optString("status") }.getOrNull() else null
             val remaining = if (resolution in listOf("accepted", "rejected")) runCatching { readContextSession().optJSONObject("unresolvedRun")?.optString("opId").orEmpty() }.getOrNull() ?: "recovery-failed" else unresolved
             if (resolution == "accepted" && unresolved == pendingOp && pendingRevision > 0 && pocket.isNotEmpty())
                 AgentStore(owner).use { it.retireSessionDraft(selected.scope(expected), pocket, pendingRevision) }
             main.post { if (service !== owner || contextId != id || binding != expected || viewGeneration != generation) return@post; sessionCheckPending = false; if (n.isNotEmpty()) nativeSessionId = n; if (pocket.isNotEmpty()) { pocketId = pocket; openFullButton?.visibility=View.VISIBLE; runBarView?.visibility = if (supportsRuns(selected)) View.VISIBLE else View.GONE; historyBarView?.visibility = if (supports(AgentCapability.HISTORY, selected)) View.VISIBLE else View.GONE }
-                prefs.edit().putString("nativeSessionId", nativeSessionId).putString("pocketSessionId", pocketId).apply()
+                prefs.edit().putString("nativeSessionId", nativeSessionId).putString("pocketSessionId", pocketId)
+                    .putString("providerId", selected.providerId).putString("providerBinding", binding)
+                    .putString("providerSourceScope", selected.scope(binding)).apply()
                 if (unresolved.isNotEmpty() && resolution in listOf("accepted", "rejected") && sendingOp == unresolved) {
                     val previousText = sendingText; sendingOp = ""; sendingText = ""; sendingScreenshot = null
                     val edit = prefs.edit().remove("sendingOp").remove("sendingText").remove("sendingScreenshot").remove("sendingDraftRevision")
