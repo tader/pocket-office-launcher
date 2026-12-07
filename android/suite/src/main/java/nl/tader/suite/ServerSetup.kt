@@ -2,14 +2,14 @@ package nl.tader.suite
 import android.app.AlertDialog
 import android.widget.*
 import nl.tader.bridge.Engine
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import nl.tader.toolkit.*
 import org.json.JSONObject
 
 /** Review the destination before changing credentials or the durable dataset binding. */
 object ServerSetup{
  fun show(host:EpocActivity){
-  val context=host;val transport=ChatTransport(context);val engine=Engine(context)
+  val context=host;val transport=OfficeTransport(context);val engine=Engine(context)
   val wasOffice=OfficeSync.suspended;val wasFeedback=FeedbackSync.suspended
   host.flushDocuments();FeedbackSync.suspended=true;LiveSync.pause(host)
   OfficeSync.pauseForSetup{
@@ -26,8 +26,6 @@ object ServerSetup{
      val identity=capabilities.optJSONObject("dataset");if(identity==null){error("Deze server biedt nog geen dataset-identiteit. Werk de server eerst bij.");return@probe}
      engine.call(JSONObject().put("op","office_dataset_check").put("peer",destination).put("identity",identity),{v->
       val review=v as JSONObject
-      val pendingChats=nl.tader.chat.ChatStore(context).use{store->store.readableDatabase.rawQuery("SELECT count(*) FROM messages WHERE state IN ('queued','uncertain')",null).use{c->c.moveToFirst();c.getInt(0)}}
-      if(review.optBoolean("reviewRequired")&&pendingChats>0){info.textUi{Ui.count("pairing_pending",pendingChats)};button.isEnabled=true;return@call}
       val message={Ui.format("Dataset: %1\$s\nHerstelgeneratie: %2\$s\nLokale wijzigingen: %3\$d\n",identity.getString("datasetId"),identity.getString("generation"),review.optInt("pending"))+(if(review.optBoolean("reviewRequired"))Ui.text("Controleer eerst dat de oude server geen wijzigingen meer ontvangt. ")else "")+Ui.text("Er wordt eerst een lokale Office-back-up gemaakt. Bij herstel blijven lokale afwijkingen als conflict bewaard.")}
       EpocDialogBuilder(context).titleUi("Verbinden met deze dataset?").messageUi(message).negativeUi("Nee"){_,_->button.isEnabled=true}.positiveUi("Ja"){_,_->
        engine.call(JSONObject().put("op","backup"),{backup->

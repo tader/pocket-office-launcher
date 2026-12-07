@@ -1,9 +1,12 @@
 package nl.tader.suite
+import nl.tader.chat.ChatApp
+import nl.tader.chat.ChatStore
 import android.app.*
 import android.os.SystemClock
 import android.view.*
 import android.widget.*
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import nl.tader.toolkit.*
 import org.json.JSONArray
 import java.io.File

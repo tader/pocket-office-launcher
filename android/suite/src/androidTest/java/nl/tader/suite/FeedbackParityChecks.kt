@@ -6,7 +6,7 @@ import android.database.sqlite.*
 import android.os.*
 import android.view.*
 import android.widget.*
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import nl.tader.toolkit.*
 import org.json.*
 import java.util.concurrent.*
@@ -48,7 +48,7 @@ object FeedbackParityChecks{
    ui{(PopupRegistry.active().last()as AlertDialog).getButton(-3).performClick()}
    FeedbackStore(i.targetContext).use{check(it.captureDraft()==null)};ui{parent!!.dismiss()};restore()
    // Separate actual Android SQLite + encrypted settings, no user Feedback outbox touched.
-   val ctx=Scope(i.targetContext,"qa-$fixture-");val transport=ChatTransport(ctx);transport.configure(cfg.getString("url"),cfg.getString("token"));val id=java.util.UUID.randomUUID().toString();val image=java.util.UUID.randomUUID().toString();val op=java.util.UUID.randomUUID().toString();val png=android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",2)
+   val ctx=Scope(i.targetContext,"qa-$fixture-");val transport=OfficeTransport(ctx);transport.configure(cfg.getString("url"),cfg.getString("token"));val id=java.util.UUID.randomUUID().toString();val image=java.util.UUID.randomUUID().toString();val op=java.util.UUID.randomUUID().toString();val png=android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",2)
    val store=FeedbackStore(ctx)
    try{
     store.saveCapture(JSONObject().put("id",id).put("opId",op).put("imageId",image).put("text","QA binary Feedback transport").put("context",JSONObject().put("app","QA").put("fixture",fixture)).put("includeImage",true),png);store.commitCapture();check(store.captureDraft()==null);val frozen=store.pending().getJSONObject(0);check(frozen.getString("opId")==op);check(frozen.getJSONObject("payload").optString("image").isEmpty());check(frozen.getJSONObject("payload").getJSONArray("attachments").length()==1)

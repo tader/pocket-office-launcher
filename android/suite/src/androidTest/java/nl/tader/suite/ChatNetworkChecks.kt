@@ -1,9 +1,12 @@
 package nl.tader.suite
+import nl.tader.chat.ChatApp
+import nl.tader.chat.ChatStore
 import android.app.*
 import android.os.SystemClock
 import android.view.*
 import android.widget.*
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import nl.tader.toolkit.*
 import org.json.*
 import java.util.concurrent.CountDownLatch
@@ -17,7 +20,7 @@ object ChatNetworkChecks {
   val syncPrefs=i.targetContext.getSharedPreferences("feedback-sync",0);val beforeSync=syncPrefs.all.toMap();val before=prefs.all.toMap();val beforeServer=server.all.toMap();val store=ChatStore(i.targetContext)
   check(FeedbackStore(i.targetContext).use{it.pending().length()==0}){"Feedback fixture requires an empty outbox"}
   check(store.pending().isEmpty()){"Network fixture requires an empty outbox; no user messages were sent"}
-  val ids=mutableListOf<String>();val transport=ChatTransport(i.targetContext)
+  val ids=mutableListOf<String>();val transport=OfficeTransport(i.targetContext)
   fun ui(block:()->Unit){var error:Throwable?=null;i.runOnMainSync{try{block()}catch(t:Throwable){error=t}};error?.let{throw it}}
   fun request(path:String,body:JSONObject?=null):JSONObject {val done=CountDownLatch(1);var value:JSONObject?=null;var error:String?=null;transport.request(path,body,{value=it;done.countDown()},{error=it;done.countDown()});check(done.await(40,TimeUnit.SECONDS)){"Fixture request timed out"};check(error==null){error!!};return value!!}
   fun all(v:View):List<View> = listOf(v)+(if(v is ViewGroup)(0 until v.childCount).flatMap{all(v.getChildAt(it))}else emptyList())

@@ -4,7 +4,8 @@ import android.content.*
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.*
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import nl.tader.toolkit.*
 import org.json.JSONObject
 
@@ -26,8 +27,8 @@ object LiveSync{
  }
  fun install(activity:EpocActivity,runtimeContext:Context=activity.applicationContext){
   dispose();host=java.lang.ref.WeakReference(activity);context=runtimeContext
-  connection=ChatTransport(runtimeContext).liveConnection(object:LiveConnection.Listener{
-   override fun onState(value:JSONObject){val changed=LiveUpdates.state.optJSONArray("sources")?.toString()!=value.optJSONArray("sources")?.toString()||LiveUpdates.state.optJSONObject("upstream")?.toString()!=value.optJSONObject("upstream")?.toString();LiveUpdates.state=value;LiveUpdates.ready=true;if(changed){ChatStore(runtimeContext).use{it.applySources(value.optJSONArray("sources")?:org.json.JSONArray())};host?.get()?.liveChanged("connection")}}
+  connection=OfficeTransport(runtimeContext).liveConnection(object:LiveConnection.Listener{
+   override fun onState(value:JSONObject){val changed=LiveUpdates.state.optJSONArray("sources")?.toString()!=value.optJSONArray("sources")?.toString()||LiveUpdates.state.optJSONObject("upstream")?.toString()!=value.optJSONObject("upstream")?.toString();LiveUpdates.state=value;LiveUpdates.ready=true;if(changed){host?.get()?.liveChanged("connection")}}
    override fun onInvalidated(resource:String){onChange(resource,null)}
    override fun onChange(resource:String,connection:String?){dirty.add(resource to connection);if(!refreshPosted){refreshPosted=true;main.postDelayed(refreshViews,200)}}
    override fun onStatus(state:String,nextAllowed:Long){LiveSync.nextAllowed=nextAllowed;if(state in listOf("connecting","backoff","auth_required","inactive","not_configured"))LiveUpdates.ready=false;if(state in listOf("unsupported","live"))LiveUpdates.ready=true;LiveUpdates.available=connection?.supported==true;label=when(state){"live"->"Push verbonden";"connecting"->"Push verbinden…";"inactive"->"Push gepauzeerd (achtergrond/scherm uit)";"not_configured"->"Server niet ingesteld";"unsupported"->"Server ondersteunt push nog niet";"auth_required"->"Apparaattoken ongeldig; pas de serverinstelling aan";"backoff"->"Verbinding onderbroken; opnieuw verbinden";else->state};if(state=="auth_required"){LiveUpdates.authenticationBlocked=true;OfficeSync.authenticationBlocked=true};host?.get()?.liveChanged("connection")}

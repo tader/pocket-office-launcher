@@ -1,4 +1,5 @@
 package nl.tader.suite
+import nl.tader.chat.Conversation
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -14,7 +15,8 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import nl.tader.chat.*
+import nl.tader.agent.*
+import nl.tader.network.*
 import nl.tader.toolkit.EpocHost
 import nl.tader.toolkit.LiveUpdates
 import org.json.JSONObject
@@ -66,7 +68,7 @@ object HermesDeviceChecks {
   }
   control() // Authenticate the separately generated fixture-control identity before any mutation.
   if (phase == 3) return ContextPopupDeviceChecks.run(i, cfg) { control() }
-  val setup=ChatTransport(context)
+  val setup=OfficeTransport(context)
   if(!setup.configured()) {check(phase!=2){"Restart phase lost isolated credentials"};setup.configure(url,cfg.getString("token"))}
   else check(setup.url()==url){"Isolated binding changed; no existing settings modified"}
   val io=AgentTransport(context);val binding=io.binding()

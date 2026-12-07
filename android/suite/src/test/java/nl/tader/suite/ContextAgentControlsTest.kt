@@ -9,9 +9,9 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import nl.tader.chat.AgentControl
-import nl.tader.chat.AgentSource
-import nl.tader.chat.AgentAction
+import nl.tader.agent.AgentControl
+import nl.tader.agent.AgentSource
+import nl.tader.agent.AgentAction
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -32,15 +32,15 @@ class FixtureAccessibilityService : AccessibilityService() {
 class ContextAgentControlsTest {
  private lateinit var owner:FixtureAccessibilityService
  private lateinit var slot:LinearLayout
- private val source=AgentSource("source","Agent","profile","connection","backend",true,true,JSONObject())
+ private val source=AgentSource("source","Agent","profile","connection","backend",true,true,JSONObject().put("transport","hermes-rest-v1"))
  private val popup=ContextAgentPopup
  private fun set(name:String,value:Any?){popup.javaClass.getDeclaredField(name).apply{isAccessible=true}.set(popup,value)}
  private fun views(v:View):List<View> = listOf(v)+(if(v is ViewGroup)(0 until v.childCount).flatMap{views(v.getChildAt(it))}else emptyList())
  private fun render(controls:List<AgentControl>,claimed:Set<String> = emptySet()){
   popup.javaClass.getDeclaredMethod("renderAgentControls",List::class.java,Set::class.java,AgentSource::class.java,String::class.java,String::class.java).apply{isAccessible=true}.invoke(popup,controls,claimed,source,"binding","session")
  }
- @Before fun setup(){owner=Robolectric.buildService(FixtureAccessibilityService::class.java).create().get();owner.getSharedPreferences("context-agent-popup",0).edit().clear().commit();slot=LinearLayout(owner);ScrollView(owner).addView(slot);set("service",owner);set("agentControls",slot);set("controlKeys",emptyList<String>());set("sourcesLoading",false);set("sourcesLoaded",false);set("captureOp","");set("contextId","");set("status",android.widget.TextView(owner))}
- @After fun cleanup(){set("sourcesLoading",false);set("sourcesLoaded",false);set("source",null);set("sources",emptyList<AgentSource>());set("status",null);set("sourcePicker",null);set("captureOp","");set("contextId","");set("service",null);set("agentControls",null);set("confirmSlot",null);set("pocketId","");set("binding","");set("controlKeys",emptyList<String>())}
+ @Before fun setup(){owner=Robolectric.buildService(FixtureAccessibilityService::class.java).create().get();owner.getSharedPreferences("context-agent-popup",0).edit().clear().commit();slot=LinearLayout(owner);ScrollView(owner).addView(slot);set("service",owner);set("providerCapabilities",JSONObject().put("hermesProtocol",1).put("contextAgentProtocol",1));set("agentControls",slot);set("controlKeys",emptyList<String>());set("sourcesLoading",false);set("sourcesLoaded",false);set("captureOp","");set("contextId","");set("status",android.widget.TextView(owner))}
+ @After fun cleanup(){set("sourcesLoading",false);set("sourcesLoaded",false);set("source",null);set("sources",emptyList<AgentSource>());set("status",null);set("sourcePicker",null);set("captureOp","");set("contextId","");set("service",null);set("providerCapabilities",JSONObject());set("agentControls",null);set("confirmSlot",null);set("pocketId","");set("binding","");set("controlKeys",emptyList<String>())}
  private fun get(name:String)=popup.javaClass.getDeclaredField(name).apply{isAccessible=true}.get(popup)
  private fun applySources(items:List<AgentSource>){popup.javaClass.getDeclaredMethod("applySources",List::class.java).apply{isAccessible=true}.invoke(popup,items);org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()}
  @Test fun loadingDoesNotReportMissingProfileOrAllocateAnOperation(){
@@ -103,7 +103,7 @@ class ContextAgentControlsTest {
  }
  @Test fun claimedApprovalCannotBeSubmittedAgain(){
   val approval=AgentControl("run","approval","a",null,JSONObject().put("command","fixture command"))
-  render(listOf(approval),setOf(approval.identity));val buttons=views(slot).filterIsInstance<Button>();assertEquals(2,buttons.size);assertTrue(buttons.all{!it.isEnabled})
+  render(listOf(approval),setOf(approval.identity));val buttons=views(slot).filterIsInstance<Button>();assertEquals(2,buttons.size);assertTrue(buttons.all{!it.isEnabled});val minimum=(48*owner.resources.displayMetrics.density+.5f).toInt();assertTrue(buttons.all{it.minimumHeight>=minimum&&it.minimumWidth>=minimum})
  }
  @Test fun suggestedAnswerFillsDraftAndSurvivesRefresh(){
   val question=AgentControl("run","clarify","choice",1,JSONObject().put("question","Choose").put("choices",org.json.JSONArray().put("Option A").put("Option B")))

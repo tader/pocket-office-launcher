@@ -26,6 +26,7 @@ object ContextLayoutChecks{
      (a as EpocActivity).open(object:EpocApp{
       override val name="Layout check"
       override fun create(host:EpocHost):View{
+       ContextAgentPopup.javaClass.getDeclaredField("pocketId").apply{isAccessible=true}.set(ContextAgentPopup,"")
        val view=ContextAgentPopup.createCard(a,prefs);card=view
        val spinner=view.findViewWithTag<Spinner>("context-profile")
        spinner.adapter=object:ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,listOf(if(language=="nl")"Algemeen"else "General")){
@@ -55,7 +56,8 @@ object ContextLayoutChecks{
      val compose=view.findViewWithTag<View>("context-screenshot").parent as ViewGroup
      check(compose.getChildAt(2).right<=compose.width)
      val bar=view.findViewWithTag<View>("context-profile").parent as ViewGroup
-     check(bar.childCount==3&&bar.getChildAt(2).right<=bar.width)
+     check(bar.childCount==4&&bar.getChildAt(2).right<=bar.width)
+     check(view.findViewWithTag<View>("context-open-agent").visibility==View.GONE)
     }
     val bitmap=i.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).takeScreenshot()?:error("No screenshot")
     File(i.targetContext.cacheDir,"context-layout-$style-$language-$width.png").outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()

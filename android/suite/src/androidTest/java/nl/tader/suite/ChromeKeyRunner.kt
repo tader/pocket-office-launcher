@@ -76,7 +76,7 @@ class ChromeKeyRunner:Instrumentation(){
  override fun finish(code:Int,result:Bundle?){FeedbackSync.suspended=wasFeedbackSuspended;OfficeSync.suspended=wasOfficeSuspended;val e=targetContext.getSharedPreferences("global",0).edit();if(previousLanguage==null)e.remove("language")else e.putString("language",previousLanguage);e.commit();runOnMainSync{nl.tader.toolkit.Ui.refresh()};super.finish(code,result)}
  override fun onStart(){val result=Bundle()
   try{
-   if(onlyContextFixtureSetup){check(targetContext.packageName=="nl.tader.pocketoffice.fixture");val tokenFile=File(targetContext.filesDir,"context-fixture-token");val token=tokenFile.readText().trim();try{nl.tader.chat.ChatTransport(targetContext).configure("https://pocket.example.org",token)}finally{tokenFile.delete()};result.putString("result","PASS: isolated context fixture configured");finish(Activity.RESULT_OK,result);return}
+   if(onlyContextFixtureSetup){check(targetContext.packageName=="nl.tader.pocketoffice.fixture");val tokenFile=File(targetContext.filesDir,"context-fixture-token");val token=tokenFile.readText().trim();try{nl.tader.network.OfficeTransport(targetContext).configure("https://pocket.example.org",token)}finally{tokenFile.delete()};result.putString("result","PASS: isolated context fixture configured");finish(Activity.RESULT_OK,result);return}
    fun deviceCommand(command:String){android.os.ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES).executeShellCommand(command)).use{it.readBytes()}}
    deviceCommand("input keyevent 224");deviceCommand("wm dismiss-keyguard")
    check(targetContext.getSystemService(android.os.PowerManager::class.java).isInteractive){"Gemini is asleep; open the device before testing"}
@@ -109,12 +109,12 @@ class ChromeKeyRunner:Instrumentation(){
    if(officeUrl!=null){OfficeNetworkChecks.run(this,activity,officeUrl!!,officeToken);result.putString("result","PASS: Android JNI/outbox → real Rust server, immutable replay, offline edits, imported agenda and completion marks, protected editor refresh, deletion");finish(Activity.RESULT_OK,result);return}
    if(chatUrl!=null){ChatNetworkChecks.run(this,activity,chatUrl!!,chatToken,chatDirectoryFixture);result.putString("result","PASS: Android → own Rust server → mock Switchboard; Keystore token, history, accepted/uncertain writes, reopening without duplicate sends; feedback CRUD, context, screenshot and Ctrl+Enter sync");finish(Activity.RESULT_OK,result);return}
    if(onlyContextLayout){
-    if(resetContextForLayout){val prefs=targetContext.getSharedPreferences("context-agent-popup",0);val id=prefs.getString("contextSessionId","").orEmpty();resetContextSession(prefs,prefs.getString("draft:$id","").orEmpty(),nl.tader.chat.AgentTransport(targetContext).binding())}
+    if(resetContextForLayout){val prefs=targetContext.getSharedPreferences("context-agent-popup",0);val id=prefs.getString("contextSessionId","").orEmpty();resetContextSession(prefs,prefs.getString("draft:$id","").orEmpty(),nl.tader.agent.AgentTransport(targetContext).binding())}
     ContextLayoutChecks.run(this,activity);result.putString("result","PASS: compact context UI, synthetic chat, 320dp/wide, both themes/languages; no messages sent");finish(Activity.RESULT_OK,result);return}
    if(onlyContextProfiles){
-    val transport=nl.tader.chat.AgentTransport(activity)
+    val transport=nl.tader.agent.AgentTransport(activity)
     val rows=transport.request(transport.binding(),"/v1/chat/sources").getJSONArray("sources")
-    val available=(0 until rows.length()).mapNotNull{nl.tader.chat.AgentSource.parse(rows.getJSONObject(it))}.count{it.enabled}
+    val available=(0 until rows.length()).mapNotNull{nl.tader.agent.AgentSource.parse(rows.getJSONObject(it))}.count{it.enabled}
     check(available>0){"No enabled compatible agent profiles returned by the configured server"}
     result.putInt("availableProfiles",available);result.putString("result","PASS: read-only live agent profile discovery; no session or run started")
     finish(Activity.RESULT_OK,result);return

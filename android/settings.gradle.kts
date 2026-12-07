@@ -7,8 +7,13 @@ include(":bridge")
 project(":bridge").projectDir = file("../../pocket-office-core/android/bridge")
 include(":browser")
 project(":browser").projectDir = file("../../pocket-office-browser/android/browser")
+for (component in listOf("agent", "network", "handoff")) {
+ include(":$component")
+ project(":$component").projectDir=file("../../pocket-office-chat/android/$component")
+}
+// Legacy native Chat fixtures are test-only; the Core APK has no human Chat dependency.
 include(":chat")
-project(":chat").projectDir = file("../../pocket-office-chat/android/chat")
+project(":chat").projectDir=file("../../pocket-office-chat/android/chat")
 include(":email")
 project(":email").projectDir = file("../../pocket-office-email/android/email")
 include(":memo")

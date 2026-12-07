@@ -1,4 +1,6 @@
 package nl.tader.suite
+import nl.tader.chat.ChatApp
+import nl.tader.chat.ChatStore
 
 import android.app.Activity
 import android.app.Instrumentation
@@ -8,8 +10,6 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.EditText
 import android.widget.TextView
-import nl.tader.chat.ChatApp
-import nl.tader.chat.ChatStore
 import nl.tader.toolkit.*
 import org.json.JSONArray
 import java.util.UUID

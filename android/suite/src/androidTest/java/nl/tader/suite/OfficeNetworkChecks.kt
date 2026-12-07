@@ -2,7 +2,7 @@ package nl.tader.suite
 import android.app.*
 import android.content.*
 import nl.tader.bridge.Native
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import nl.tader.toolkit.*
 import org.json.*
 import java.io.File
@@ -13,7 +13,7 @@ object OfficeNetworkChecks{
   val prefix="office-test-${System.currentTimeMillis()}-"
   val context=object:ContextWrapper(i.targetContext){override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences(prefix+name,mode)}
   val db=File(i.targetContext.filesDir,prefix+"sqlite")
-  val transport=ChatTransport(context);transport.configure(url,token)
+  val transport=OfficeTransport(context);transport.configure(url,token)
   fun request(path:String,body:JSONObject?=null):JSONObject{
    val done=CountDownLatch(1);var value:JSONObject?=null;var error=""
    i.runOnMainSync{transport.request(path,body,{value=it;done.countDown()},{error=it;done.countDown()})}

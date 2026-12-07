@@ -9,22 +9,28 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.*
-import nl.tader.chat.AgentSource
-import nl.tader.chat.AgentTransport
-import nl.tader.chat.AgentFailure
-import nl.tader.chat.AgentActions
-import nl.tader.chat.AgentAction
-import nl.tader.chat.AgentStore
-import nl.tader.chat.AgentControl
-import nl.tader.chat.AgentCancellation
-import nl.tader.chat.agentStateLabel
-import nl.tader.chat.agentActivitySummary
-import nl.tader.chat.agentVisibleAssistantText
-import nl.tader.chat.agentPartialResponse
-import nl.tader.chat.readAgentEventSnapshot
-import nl.tader.chat.agentActivityDetails
+import nl.tader.agent.AgentIo
+import nl.tader.agent.AgentQuery
+import nl.tader.agent.contextExtension
+import nl.tader.agent.AgentProviderRegistry
+import nl.tader.agent.AgentCapability
+import nl.tader.agent.AgentSource
+import nl.tader.agent.AgentTransport
+import nl.tader.agent.AgentFailure
+import nl.tader.agent.AgentActions
+import nl.tader.agent.AgentAction
+import nl.tader.agent.AgentStore
+import nl.tader.agent.AgentControl
+import nl.tader.agent.AgentCancellation
+import nl.tader.agent.agentStateLabel
+import nl.tader.agent.agentActivitySummary
+import nl.tader.agent.agentVisibleAssistantText
+import nl.tader.agent.agentPartialResponse
+import nl.tader.agent.readAgentEventSnapshot
+import nl.tader.agent.agentActivityDetails
 import nl.tader.toolkit.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,8 +41,41 @@ import java.security.MessageDigest
 import android.util.Base64
 
 /** A service-owned, cross-app chat surface. It never launches or foregrounds Pocket Office. */
+/**
+ * Clip to the display-level insets and the visible frame reported for this window. Invalid
+ * frames can arrive before attachment or during rotation and should not constrain the panel.
+ */
+internal fun contextPopupPlacement(
+    displayHeight: Int,
+    parentTop: Int,
+    insetBottom: Int,
+    visibleTop: Int,
+    visibleBottom: Int,
+    desiredHeight: Int
+): Pair<Int, Int> {
+    val topLimit = parentTop.coerceIn(0, displayHeight - 1)
+    val bottomLimit = (displayHeight - insetBottom).coerceIn(topLimit + 1, displayHeight)
+    val frameTop = maxOf(topLimit, visibleTop)
+    val frameBottom = minOf(bottomLimit, visibleBottom)
+    val (top, bottom) = if (frameTop < frameBottom) frameTop to frameBottom else topLimit to bottomLimit
+    val (y, height) = popupWindowBounds(displayHeight, top, displayHeight - bottom, desiredHeight)
+    return (y - topLimit) to height
+}
+
 internal object ContextAgentPopup {
     private val main = Handler(Looper.getMainLooper())
+    private val providers = AgentProviderRegistry.DEFAULT
+    @Volatile private var providerCapabilities = JSONObject()
+    private fun supports(capability: AgentCapability, selected: AgentSource? = source): Boolean =
+        selected?.let { providers.find(it)?.capabilities(providerCapabilities, it)?.contains(capability) } == true
+
+    private fun extension(io: AgentIo, selected: AgentSource? = source) =
+        selected?.let { providers.contextExtension(io, providerCapabilities, it) }
+            ?: throw AgentFailure(code = "agent_source_unavailable")
+
+    private fun read(io: AgentIo, binding: String, selected: AgentSource, query: AgentQuery) =
+        providers.require(selected).read(io, binding, selected, query)
+
     private val ioPool = Executors.newSingleThreadExecutor()
     private val streamPool = Executors.newSingleThreadExecutor()
     private var streamCancel: AgentCancellation? = null
@@ -82,6 +121,7 @@ internal object ContextAgentPopup {
     private var createInFlight = false
     private var contextId = ""
     private var pocketId = ""
+    private var openFullButton:Button?=null
     private var nativeSessionId = ""
     private var sendingOp = ""
     private var sendInFlight = false
@@ -145,20 +185,95 @@ internal object ContextAgentPopup {
         captureBitmap?.recycle(); captureBitmap = bitmap; show(owner)
     }
 
+    private var draftLoading = false
+    private var applyingDraft = false
+    private var draftRevision = 0L
+    private var draftSession = ""
+
+    private fun saveSessionDraft(owner: android.content.Context, text: String, cursor: Int) {
+        val selected = source ?: return
+        val session = pocketId.ifEmpty { return }
+        if (applyingDraft || draftLoading) return
+        val expected = binding
+        draftRevision = maxOf(draftRevision + 1, System.currentTimeMillis() * 1000)
+        val revision = draftRevision
+        ioPool.execute {
+            runCatching { AgentStore(owner).use { it.saveDraft(selected.scope(expected), session, text, cursor, revision) } }
+                .onFailure { main.post { if (service === owner && binding == expected && pocketId == session) updateStatus("Concept kon niet worden opgeslagen.") } }
+        }
+    }
+
+    private fun loadSessionDraft(owner: AccessibilityService, selected: AgentSource) {
+        val session = pocketId.ifEmpty { return }
+        val expected = binding
+        val generation = viewGeneration
+        val prefs = owner.getSharedPreferences("context-agent-popup", 0)
+        val legacyKey = "draft:$contextId"
+        val legacy = prefs.getString(legacyKey, "").orEmpty()
+        draftLoading = true
+        input?.isEnabled = false
+        ioPool.execute {
+            val result = runCatching {
+                AgentStore(owner).use { store ->
+                    val scope = selected.scope(expected)
+                    if (store.draftRevision(scope, session) == 0L && legacy.isNotEmpty())
+                        store.saveDraft(scope, session, legacy, legacy.length, 1)
+                    store.sessionDraft(scope, session)
+                }
+            }
+            main.post {
+                if (service !== owner || viewGeneration != generation || binding != expected || pocketId != session) return@post
+                result.onFailure { updateStatus("Concept kon niet worden geladen.") }.onSuccess { draft ->
+                    applyingDraft = true
+                    input?.apply { setText(draft.text); setSelection(draft.cursor.coerceIn(0, length())) }
+                    applyingDraft = false
+                    draftRevision = draft.revision; draftSession = session
+                    draftLoading = false
+                    prefs.edit().remove(legacyKey).apply()
+                    updateComposerAvailability()
+                }
+            }
+        }
+    }
+
+    private fun updateComposerAvailability() {
+        val writable = !sessionCheckPending && !draftLoading && source?.canSend == true && supports(AgentCapability.SEND)
+        input?.isEnabled = writable
+        layer?.findViewWithTag<View>("context-send")?.isEnabled = writable || !sourcesLoaded && !sourcesLoading
+    }
+
+    /** Explicit handoff only; a popup never foregrounds Core while receiving a response. */
+    private fun openInAgent(){
+        val owner=service?:return;val selected=source?:return;val session=pocketId
+        if(session.isBlank()||draftLoading||sessionCheckPending)return
+        val expected=binding
+        val generation=viewGeneration
+        input?.let { saveSessionDraft(owner, it.text.toString(), it.selectionStart.coerceAtLeast(0)) }
+        ioPool.execute{try{
+            AgentStore(owner).use{store->store.putSource(expected,selected);store.putSession(selected.scope(expected),store.session(selected.scope(expected),session)?:JSONObject().put("id",session).put("sourceId",selected.id).put("title",selected.label))}
+            main.post{if(service!==owner||binding!=expected||pocketId!=session||viewGeneration!=generation)return@post
+                val intent=Intent(owner,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("app","Agent").putExtra("agentSessionId",session).putExtra("agentSourceId",selected.id).putExtra("agentProviderId",selected.providerId)
+                hide();owner.startActivity(intent)
+            }
+        }catch(_:Exception){main.post{updateStatus(UiStyle.label("Could not open this session. Try again.","Deze sessie kon niet worden geopend. Probeer opnieuw."))}}}
+    }
+
     private fun chooseContextSession(offset: Int) {
         val owner = service ?: return
         if (sessionCheckPending || captureOp.isNotEmpty() || sendingOp.isNotEmpty() || proposals.any { it.optString("status") in listOf("prepared", "pending", "confirming", "uncertain", "awaiting_device") }) { updateStatus(UiStyle.label("Finish the current request first.", "Rond eerst de lopende aanvraag af.")); return }
+        val selected = source ?: return
+        if (!supports(AgentCapability.SESSIONS, selected)) return
         val expected = binding; val original = contextId; val generation = viewGeneration
         updateStatus(UiStyle.label("Loading sessions…", "Sessies laden…"))
         ioPool.execute { try {
-            val page = AgentTransport(owner).request(expected, "/v1/context-agent/sessions?offset=$offset")
+            val page = extension(AgentTransport(owner), selected).sessions(expected,offset)
             val rows = page.optJSONArray("sessions") ?: JSONArray(); val next = (page.opt("nextOffset") as? Number)?.toInt()
             main.post { if (service !== owner || binding != expected || contextId != original || viewGeneration != generation) return@post
                 updateStatus(""); val slot = confirmSlot ?: return@post; slot.removeAllViews(); slot.visibility = View.VISIBLE
                 val list = LinearLayout(owner).apply { orientation = LinearLayout.VERTICAL }
                 if (rows.length() == 0) list.addView(TextView(owner).apply { text = UiStyle.label("No available sessions", "Geen beschikbare sessies"); setTextColor(UiStyle.current().ink) })
-                for (i in 0 until rows.length()) { val item = rows.optJSONObject(i) ?: continue; val id = item.optString("contextSessionId"); val sourceId = item.optString("sourceId"); if (id.isBlank()) continue
-                    list.addView(Button(owner).apply { text = listOf(item.optString("app"), item.optString("label"), sourceId).filter { it.isNotBlank() }.joinToString(" · "); isAllCaps = false; setOnClickListener { switchContextSession(id, sourceId) } })
+                for (i in 0 until rows.length()) { val item = rows.optJSONObject(i) ?: continue; val id = item.optString("contextSessionId"); val sourceId = item.optString("sourceId"); if (id.isBlank() || item.optString("providerId", selected.providerId) != selected.providerId || contextSource(sources, selected.providerId, sourceId) == null) continue
+                    list.addView(Button(owner).apply { text = listOf(item.optString("app"), item.optString("label"), sourceId).filter { it.isNotBlank() }.joinToString(" · "); isAllCaps = false; setOnClickListener { switchContextSession(id, selected.providerId, sourceId) } })
                 }
                 slot.addView(ScrollView(owner).apply { addView(list) }, LinearLayout.LayoutParams(-1, (160 * owner.resources.displayMetrics.density).toInt()))
                 val bar = LinearLayout(owner)
@@ -169,14 +284,14 @@ internal object ContextAgentPopup {
         } catch (_: Exception) { main.post { if (service === owner && binding == expected && contextId == original && viewGeneration == generation) updateStatus(UiStyle.label("Sessions unavailable.", "Sessies niet beschikbaar.")) } } }
     }
 
-    private fun switchContextSession(id: String, sourceId: String) {
-        val owner = service ?: return; val selected = sources.firstOrNull { it.id == sourceId } ?: run { updateStatus(UiStyle.label("Source unavailable.", "Bron niet beschikbaar.")); return }
+    private fun switchContextSession(id: String, providerId: String, sourceId: String) {
+        val owner = service ?: return; val selected = contextSource(sources, providerId, sourceId) ?: run { updateStatus(UiStyle.label("Source unavailable.", "Bron niet beschikbaar.")); return }
         viewGeneration++
         polling?.let(main::removeCallbacks); polling = null; stopAgentStream()
         contextId = id; pocketId = ""; nativeSessionId = ""; selectedRunId = ""; runBarView?.visibility = View.GONE; historyBarView?.visibility = View.GONE; activityStatus?.visibility = View.GONE; (activityDetails?.parent as? View)?.visibility = View.GONE; source = selected; unresolvedRunOp = ""; sendingOp = ""; sendingText = ""; sendingScreenshot = null
         val prefs = owner.getSharedPreferences("context-agent-popup", 0)
-        prefs.edit().putString("contextSessionId", id).putString("sourceId", sourceId).remove("pocketSessionId").remove("nativeSessionId").remove("sendingOp").remove("sendingText").remove("sendingScreenshot").apply()
-        input?.setText(prefs.getString("draft:$id", "")); sourcePicker?.setSelection(sources.indexOf(selected)); sourcePicker?.isEnabled = false
+        prefs.edit().putString("contextSessionId", id).putString("sourceId", sourceId).putString("providerId", selected.providerId).putString("providerBinding", binding).putString("providerSourceScope", selected.scope(binding)).remove("pocketSessionId").remove("nativeSessionId").remove("sendingOp").remove("sendingText").remove("sendingScreenshot").remove("sendingDraftRevision").apply()
+        draftLoading=false; draftSession=""; input?.setText(prefs.getString("draft:$id", "")); sourcePicker?.setSelection(sources.indexOf(selected)); sourcePicker?.isEnabled = false
         confirmSlot?.removeAllViews(); confirmSlot?.visibility = View.GONE; proposalSlot?.removeAllViews(); proposals = emptyList(); log?.removeAllViews(); renderedRows = null; historyRows = emptyList(); partialResponse = ""; historyOffset = 0; historyMore = false
         activeRun = ""; stopButton?.isEnabled = false; agentControls?.removeAllViews(); (agentControls?.parent as? View)?.visibility = View.GONE; controlKeys = emptyList()
         reviewedDataUrl = null; reviewedSha256 = null; screenshotToggle?.isChecked = false; newSessionButton?.visibility = View.VISIBLE
@@ -192,6 +307,7 @@ internal object ContextAgentPopup {
         resetContextSession(prefs, input?.text?.toString().orEmpty(), binding)
         viewGeneration++
         polling?.let(main::removeCallbacks); polling = null; stopAgentStream()
+        draftLoading=false; draftSession=""
         contextId = ""; pocketId = ""; nativeSessionId = ""; selectedRunId = ""; captureOp = ""
         unresolvedRunOp = ""; sendingOp = ""; sendingText = ""; sendingScreenshot = null
         sessionCheckPending = false; createInFlight = false; sendInFlight = false; pendingSendAfterCreate = false
@@ -294,6 +410,7 @@ internal object ContextAgentPopup {
         val t = UiStyle.current()
         val prefs = owner.getSharedPreferences("context-agent-popup", 0)
         binding = AgentTransport(owner).binding()
+        draftLoading = false; draftRevision = 0L; draftSession = ""
         contextId = prefs.getString("contextSessionId", "").orEmpty()
         sessionCheckPending = contextId.isNotEmpty(); unresolvedRunOp = ""
         pocketId = prefs.getString("pocketSessionId", "").orEmpty()
@@ -309,17 +426,68 @@ internal object ContextAgentPopup {
         val card = createCard(owner,prefs)
 
         val wm = owner.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
+        val desired = (owner.resources.displayMetrics.heightPixels * .84f).toInt()
         val params = WindowManager.LayoutParams(
             (owner.resources.displayMetrics.widthPixels * .70f).toInt(),
-            (owner.resources.displayMetrics.heightPixels * .84f).toInt(),
+            desired,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                setFitInsetsTypes(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                setFitInsetsIgnoringVisibility(false)
+            }
+        }
         try { wm.addView(card, params); layer = card; input?.requestFocus() } catch (_: Exception) { layer = null; service = null; return }
+
+        val visible = android.graphics.Rect()
+        val offsets = IntArray(2)
+        var resizeQueued = false
+        fun queueResize() {
+            if (resizeQueued || layer !== card) return
+            resizeQueued = true
+            card.postOnAnimation {
+                resizeQueued = false
+                if (layer !== card) return@postOnAnimation
+                card.getWindowVisibleDisplayFrame(visible)
+                val metrics = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { wm.maximumWindowMetrics }.getOrNull() else null
+                val displayHeight = metrics?.bounds?.height()?.takeIf { it > 0 } ?: owner.resources.displayMetrics.heightPixels
+                if (displayHeight <= 0) return@postOnAnimation
+                val displayTop = metrics?.bounds?.top ?: 0
+                var parentTop = 0
+                var insetBottom = 0
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    // Local overlay insets measure intersections with the card. Query display
+                    // bounds so a keyboard beneath the shrunken card stays accounted for.
+                    val insets = runCatching { metrics?.windowInsets }.getOrNull()
+                    val bars = insets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    parentTop = bars?.top ?: 0
+                    insetBottom = maxOf(bars?.bottom ?: 0, insets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0)
+                    val overlap = card.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+                    if (overlap > 0) {
+                        card.getLocationOnScreen(offsets)
+                        insetBottom = maxOf(insetBottom, displayHeight - (offsets[1] - displayTop + card.height - overlap))
+                    }
+                }
+                val (y, height) = contextPopupPlacement(displayHeight, parentTop, insetBottom, visible.top - displayTop, visible.bottom - displayTop, desired)
+                if (params.y == y && params.height == height) return@postOnAnimation
+                params.y = y
+                params.height = height
+                runCatching { wm.updateViewLayout(card, params) }
+            }
+        }
+        card.viewTreeObserver.addOnGlobalLayoutListener { queueResize() }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            card.setOnApplyWindowInsetsListener { _, insets -> queueResize(); insets }
+            card.requestApplyInsets()
+        }
+        queueResize()
         loadSources()
+        updateComposerAvailability()
         if (restoreDraft) updateStatus("Concept hersteld. Controleer de uitkomst van de vorige aanvraag voordat je opnieuw verstuurt.")
-        if (contextId.isNotEmpty()) recoverSession()
         captureBitmap?.let { useScreenshot(it) }
         if (screenshotToggle?.isChecked == true && !autoCaptureAttempted && !capturePending && reviewedDataUrl == null && captureBitmap == null) {
             autoCaptureAttempted = true
@@ -353,6 +521,8 @@ internal object ContextAgentPopup {
         newSessionButton = compactButton("＋",UiStyle.label("New session","Nieuwe sessie")){requestNewSession()}.apply{tag="context-new"}
         bar.addView(newSessionButton, LinearLayout.LayoutParams(dp(32), dp(32)))
         bar.addView(compactButton("×",UiStyle.label("Close","Sluiten")){hide()}.apply{tag="context-close"}, LinearLayout.LayoutParams(dp(32), dp(32)))
+        openFullButton=compactButton("↗",UiStyle.label("Open this session in Agent","Deze sessie in Agent openen")){openInAgent()}.apply{tag="context-open-agent";visibility=if(pocketId.isNotEmpty())View.VISIBLE else View.GONE}
+        bar.addView(openFullButton,LinearLayout.LayoutParams(dp(48),dp(48)))
         header.addView(bar)
         status = TextView(owner).apply { textSize = 11f; setTextColor(t.muted);visibility=View.GONE;tag="context-status" }
         header.addView(status)
@@ -382,7 +552,12 @@ internal object ContextAgentPopup {
             setOnKeyListener { _, key, e -> if (key == KeyEvent.KEYCODE_ENTER && !e.isShiftPressed) { if (e.action == KeyEvent.ACTION_DOWN) send(); true } else false }
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { prefs.edit().putString("draft:$contextId", s?.toString().orEmpty()).apply() }
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (applyingDraft) return
+                    val text = s?.toString().orEmpty()
+                    if (pocketId.isEmpty()) prefs.edit().putString("draft:$contextId", text).apply()
+                    else saveSessionDraft(owner, text, (start + count).coerceIn(0, text.length))
+                }
                 override fun afterTextChanged(s: android.text.Editable?) {}
             })
         }
@@ -423,7 +598,12 @@ internal object ContextAgentPopup {
         sourcesLoading = false; sourcesLoaded = true; sources = found
         val prefs = owner.getSharedPreferences("context-agent-popup", 0)
         val pinned = contextId.isNotEmpty() || captureOp.isNotEmpty()
-        source = found.firstOrNull { it.id == prefs.getString("sourceId", "") } ?: if (pinned) null else found.firstOrNull()
+        val savedBinding = prefs.getString("providerBinding", binding)
+        val savedScope = prefs.getString("providerSourceScope", null)
+        val restored = contextSource(found, prefs.getString("providerId", "").orEmpty(), prefs.getString("sourceId", "").orEmpty())
+        source = if (pinned) restored?.takeIf {
+            savedBinding == binding && (savedScope == null || savedScope == it.scope(binding))
+        } else restored ?: found.firstOrNull()
         sourcePicker?.onItemSelectedListener = null
         val names = found.map { "${it.label} · ${it.profile}" }
         sourcePicker?.adapter = object : ArrayAdapter<String>(owner, android.R.layout.simple_spinner_dropdown_item, names) {
@@ -436,13 +616,15 @@ internal object ContextAgentPopup {
             sourcePicker?.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    if (contextId.isEmpty() && captureOp.isEmpty()) sources.getOrNull(position)?.let { source = it }
+                    if (contextId.isEmpty() && captureOp.isEmpty()) sources.getOrNull(position)?.let { source = it; updateComposerAvailability() }
                 }
             }
         }
+        updateComposerAvailability()
         if (!sourcesReady()) return
         if (contextId.isEmpty() && captureOp.isNotEmpty()) { pendingSendAfterCreate = false; recoverPendingAdmission() }
-        else if (contextId.isEmpty()) updateStatus("")
+        else if (contextId.isEmpty()) updateStatus(if (supports(AgentCapability.SEND) && source?.canSend == true) "" else UiStyle.label("Read-only agent source.", "Agentbron is alleen-lezen."))
+        else recoverSession()
     }
 
     private fun loadSources() {
@@ -452,27 +634,29 @@ internal object ContextAgentPopup {
         if (contextId.isEmpty()) updateStatus(UiStyle.label("Loading agent profiles…", "Agentprofielen laden…"))
         ioPool.execute { try {
             val result = transport.request(expected, "/v1/chat/sources")
+            val capabilities=transport.request(expected,"/v1/capabilities")
             val rows = result.getJSONArray("sources")
-            val found = (0 until rows.length()).mapNotNull { AgentSource.parse(rows.getJSONObject(it)) }.filter { it.enabled }
-            main.post { if (service !== owner || binding != expected || viewGeneration != generation) return@post; applySources(found) }
+            val found = contextSources(providers, transport, capabilities, (0 until rows.length()).mapNotNull { AgentSource.parse(rows.getJSONObject(it)) })
+            main.post { if (service !== owner || binding != expected || viewGeneration != generation) return@post; providerCapabilities=capabilities; applySources(found) }
         } catch (_: Exception) { main.post {
             if (service !== owner || binding != expected || viewGeneration != generation) return@post
             sourcesLoading = false
+            updateComposerAvailability()
             updateStatus(UiStyle.label("Agent profiles unavailable. Press Send to retry.", "Agentprofielen laden mislukt. Druk op Stuur om opnieuw te proberen."))
         } } }
     }
 
     private fun beginSession(forceNew: Boolean) {
         val owner = service ?: return
-        if (createInFlight || !sourcesReady()) return
+        if (createInFlight || !sourcesReady() || !supports(AgentCapability.SEND) || source?.canSend != true) return
         val prefs = owner.getSharedPreferences("context-agent-popup", 0)
-        val selected = (if (captureOp.isNotEmpty()) sources.firstOrNull { it.id == prefs.getString("sourceId", "") } else source) ?: run { updateStatus("Geen beschikbaar agentprofiel."); return }
+        val selected = (if (captureOp.isNotEmpty()) contextSource(sources, prefs.getString("providerId", "").orEmpty(), prefs.getString("sourceId", "").orEmpty()) else source) ?: run { updateStatus("Geen beschikbaar agentprofiel."); return }
         if (!forceNew && contextId.isNotEmpty()) return
         // An explicit retry uses the original UUID and the exact frozen capture.
         val retryingCreate = captureOp.isNotEmpty()
         val createNew = forceNew && !retryingCreate
         val op = if (retryingCreate) captureOp else UUID.randomUUID().toString()
-        captureOp = op; prefs.edit().putString("captureOp", op).putString("sourceId", selected.id).apply()
+        captureOp = op; prefs.edit().putString("captureOp", op).putString("sourceId", selected.id).putString("providerId", selected.providerId).putString("providerBinding", binding).putString("providerSourceScope", selected.scope(binding)).apply()
         sourcePicker?.isEnabled = false
         val bindingAtStart = binding; val generation = viewGeneration
         val savedCapture = prefs.getString("capturePayload", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -487,7 +671,7 @@ internal object ContextAgentPopup {
         val transport = AgentTransport(owner); createInFlight = true
         updateStatus(UiStyle.label("Starting session…", "Sessie starten…"))
         ioPool.execute { try {
-            val result = transport.request(bindingAtStart, "/v1/context-agent/sessions", JSONObject().put("opId", op).put("agentSourceId", selected.id).put("capture", capture))
+            val result = extension(transport, selected).create(bindingAtStart, JSONObject().put("opId", op).put("agentSourceId", selected.id).put("capture", capture))
             if (result.optString("status") == "rejected") {
                 main.post {
                     if (service !== owner || binding != bindingAtStart || captureOp != op || viewGeneration != generation) return@post
@@ -507,17 +691,19 @@ internal object ContextAgentPopup {
     }
 
     private fun acceptContextAdmission(owner: AccessibilityService, selected: AgentSource, result: JSONObject, op: String, createNew: Boolean) {
-        require(result.optString("contextSessionId") == op && result.optString("status") == "accepted" && result.optString("sourceId") == selected.id)
+        require(result.optString("contextSessionId") == op && result.optString("status") == "accepted" && result.optString("sourceId") == selected.id && result.optString("providerId", selected.providerId) == selected.providerId)
         val nextId = result.getString("id"); val native = result.getJSONObject("native").getString("sessionId"); require(nextId.isNotBlank() && native.isNotBlank())
         val prefs = owner.getSharedPreferences("context-agent-popup", 0); val oldContext = contextId
         val currentDraft = input?.text?.toString().orEmpty().ifEmpty { prefs.getString("draft:", "").orEmpty() }
-        contextId = op; pocketId = nextId; nativeSessionId = native; runBarView?.visibility = View.VISIBLE; historyBarView?.visibility = View.VISIBLE
+        contextId = op; pocketId = nextId; openFullButton?.visibility=View.VISIBLE; nativeSessionId = native; runBarView?.visibility = if (supportsRuns(selected)) View.VISIBLE else View.GONE; historyBarView?.visibility = if (supports(AgentCapability.HISTORY, selected)) View.VISIBLE else View.GONE
         captureOp = ""; newSessionButton?.visibility = View.VISIBLE
-        val edit = prefs.edit().putString("contextSessionId", contextId).putString("pocketSessionId", pocketId).putString("nativeSessionId", nativeSessionId).putString("sourceId", selected.id).remove("captureOp").remove("capturePayload")
+        val edit = prefs.edit().putString("contextSessionId", contextId).putString("pocketSessionId", pocketId).putString("nativeSessionId", nativeSessionId).putString("sourceId", selected.id).putString("providerId", selected.providerId).putString("providerBinding", binding).putString("providerSourceScope", selected.scope(binding)).remove("captureOp").remove("capturePayload")
         if (oldContext.isEmpty() && !createNew) edit.putString("draft:$contextId", currentDraft).remove("draft:")
         edit.apply(); confirmSlot?.removeAllViews(); confirmSlot?.visibility = View.GONE
         if (createNew) { input?.setText(""); prefs.edit().putString("draft:$contextId", "").apply(); log?.removeAllViews(); renderedRows = null }
         else if (input?.text.isNullOrEmpty() && currentDraft.isNotEmpty()) input?.setText(currentDraft)
+        draftSession = pocketId
+        if (!createNew) input?.let { saveSessionDraft(owner, it.text.toString(), it.selectionStart.coerceAtLeast(0)) }
         suppliedCapture = null; updateStatus(""); refreshHistory(); startPolling()
         val unresolved = result.optJSONObject("unresolvedRun")?.optString("opId").orEmpty()
         if (unresolved.isNotEmpty()) { pendingSendAfterCreate = false; unresolvedRunOp = unresolved; recoverSession() }
@@ -527,11 +713,10 @@ internal object ContextAgentPopup {
     private fun recoverPendingAdmission() {
         val owner = service ?: return; val expected = binding; val op = captureOp.ifEmpty { return }; val generation = viewGeneration
         if (createInFlight) return
-        val sourceId = owner.getSharedPreferences("context-agent-popup", 0).getString("sourceId", "").orEmpty()
-        val selected = sources.firstOrNull { it.id == sourceId } ?: run { updateStatus(UiStyle.label("Agent source unavailable.", "Agentbron niet beschikbaar.")); return }
+        val selected = source ?: run { updateStatus(UiStyle.label("Agent source unavailable.", "Agentbron niet beschikbaar.")); return }
         createInFlight = true; updateStatus(UiStyle.label("Checking session admission…", "Sessieaanvraag controleren…"))
         ioPool.execute {
-            val result = recoverContextAdmission(AgentTransport(owner), expected, op)
+            val result = runCatching { recoverContextAdmission(extension(AgentTransport(owner), selected), expected, op, supports(AgentCapability.RECEIPTS, selected)) }.getOrNull()
             main.post { if (service !== owner || binding != expected || captureOp != op || viewGeneration != generation) return@post
                 createInFlight = false
                 if (result?.optString("status") == "accepted") {
@@ -547,33 +732,48 @@ internal object ContextAgentPopup {
     }
 
     private fun recoverSession() {
-        val owner = service ?: return; val expected = binding; val id = contextId; val generation = viewGeneration; val pendingOp = sendingOp; val transport = AgentTransport(owner)
-        sessionCheckPending = true
+        val owner = service ?: return; val expected = binding; val id = contextId; val generation = viewGeneration; val pendingOp = sendingOp; val expectedPocket = pocketId; val transport = AgentTransport(owner)
+        val selected = source ?: return
+        val prefs = owner.getSharedPreferences("context-agent-popup", 0)
+        val pendingRevision = prefs.getLong("sendingDraftRevision", 0L)
+        sessionCheckPending = true; updateComposerAvailability()
         ioPool.execute { try {
-            val envelope = transport.request(expected, "/v1/context-agent/sessions/${segment(id)}")
+            val context = extension(transport, selected)
+            fun readContextSession() = context.session(expected,id).also { envelope ->
+                require(envelope.optString("sourceId", selected.id) == selected.id && envelope.optString("providerId", selected.providerId) == selected.providerId)
+            }
+            val envelope = readContextSession()
             val n = envelope.optJSONObject("native")?.optString("sessionId").orEmpty(); val pocket = envelope.optString("id")
+            require(pocket.isNotEmpty() && (expectedPocket.isEmpty() || pocket == expectedPocket))
             val unresolved = envelope.optJSONObject("unresolvedRun")?.optString("opId").orEmpty().ifEmpty { pendingOp }
-            val resolution = if (unresolved.isNotEmpty()) runCatching { transport.request(expected, "/v1/agents/actions/${segment(unresolved)}?reconcile=true").optString("status") }.getOrNull() else null
-            val remaining = if (resolution in listOf("accepted", "rejected")) runCatching { transport.request(expected, "/v1/context-agent/sessions/${segment(id)}").optJSONObject("unresolvedRun")?.optString("opId").orEmpty() }.getOrNull() ?: "recovery-failed" else unresolved
-            main.post { if (service !== owner || contextId != id || binding != expected || viewGeneration != generation) return@post; sessionCheckPending = false; if (n.isNotEmpty()) nativeSessionId = n; if (pocket.isNotEmpty()) { pocketId = pocket; runBarView?.visibility = View.VISIBLE; historyBarView?.visibility = View.VISIBLE }
-                val prefs = owner.getSharedPreferences("context-agent-popup", 0)
-                prefs.edit().putString("nativeSessionId", nativeSessionId).putString("pocketSessionId", pocketId).apply()
+            val resolution = if (unresolved.isNotEmpty() && supports(AgentCapability.RECEIPTS, selected)) runCatching { context.reconcile(expected,unresolved).optString("status") }.getOrNull() else null
+            val remaining = if (resolution in listOf("accepted", "rejected")) runCatching { readContextSession().optJSONObject("unresolvedRun")?.optString("opId").orEmpty() }.getOrNull() ?: "recovery-failed" else unresolved
+            if (resolution == "accepted" && unresolved == pendingOp && pendingRevision > 0 && pocket.isNotEmpty())
+                AgentStore(owner).use { it.retireSessionDraft(selected.scope(expected), pocket, pendingRevision) }
+            main.post { if (service !== owner || contextId != id || binding != expected || viewGeneration != generation) return@post; sessionCheckPending = false; if (n.isNotEmpty()) nativeSessionId = n; if (pocket.isNotEmpty()) { pocketId = pocket; openFullButton?.visibility=View.VISIBLE; runBarView?.visibility = if (supportsRuns(selected)) View.VISIBLE else View.GONE; historyBarView?.visibility = if (supports(AgentCapability.HISTORY, selected)) View.VISIBLE else View.GONE }
+                prefs.edit().putString("nativeSessionId", nativeSessionId).putString("pocketSessionId", pocketId)
+                    .putString("providerId", selected.providerId).putString("providerBinding", binding)
+                    .putString("providerSourceScope", selected.scope(binding)).apply()
                 if (unresolved.isNotEmpty() && resolution in listOf("accepted", "rejected") && sendingOp == unresolved) {
                     val previousText = sendingText; sendingOp = ""; sendingText = ""; sendingScreenshot = null
-                    val edit = prefs.edit().remove("sendingOp").remove("sendingText").remove("sendingScreenshot")
-                    if (resolution == "accepted" && input?.text?.toString()?.trim() == previousText) { input?.setText(""); edit.putString("draft:$id", "") }
+                    val edit = prefs.edit().remove("sendingOp").remove("sendingText").remove("sendingScreenshot").remove("sendingDraftRevision")
+                    if (resolution == "accepted" && (pendingRevision == 0L || draftRevision == pendingRevision) && input?.text?.toString()?.trim() == previousText) {
+                        applyingDraft = true; input?.setText(""); applyingDraft = false; edit.remove("draft:$id")
+                    }
                     edit.apply(); updateStatus(if (resolution == "accepted") "Vorige aanvraag geaccepteerd." else "Vorige aanvraag niet geaccepteerd.")
                 }
                 unresolvedRunOp = remaining
                 if (remaining.isNotEmpty()) updateStatus("Vorige aanvraag heeft een onzekere uitkomst. Controleer deze of begin een nieuwe sessie.")
-                refreshHistory(); startPolling()
+                if (pocketId.isNotEmpty() && draftSession != pocketId) loadSessionDraft(owner, selected)
+                updateComposerAvailability(); refreshHistory(); startPolling()
             }
-        } catch (_: Exception) { main.post { if (service === owner && contextId == id && binding == expected && viewGeneration == generation) { sessionCheckPending = false; unresolvedRunOp = "recovery-failed"; updateStatus("Sessieherstel mislukt. Probeer opnieuw via Alt+Spatie.") } } } }
+        } catch (_: Exception) { main.post { if (service === owner && contextId == id && binding == expected && viewGeneration == generation) { sessionCheckPending = false; updateComposerAvailability(); unresolvedRunOp = "recovery-failed"; updateStatus("Sessieherstel mislukt. Probeer opnieuw via Alt+Spatie.") } } } }
     }
 
     private fun send() {
         val owner = service ?: return
-        if (sendInFlight) return
+        val selected = source ?: run { sourcesReady(); return }
+        if (!selected.canSend || !supports(AgentCapability.SEND, selected) || sendInFlight || draftLoading) return
         if (sessionCheckPending) { updateStatus("Sessie wordt gecontroleerd."); return }
         if (unresolvedRunOp.isNotEmpty()) { updateStatus("Vorige aanvraag heeft een onzekere uitkomst. Controleer deze of begin een nieuwe sessie."); return }
         if (sendingOp.isNotEmpty()) { updateStatus(UiStyle.label("Checking the previous request…", "Vorige aanvraag wordt gecontroleerd…")); recoverSession(); return }
@@ -588,22 +788,25 @@ internal object ContextAgentPopup {
         val omitScreenshot = screenshotToggle?.isChecked != true
         val image = if (screenshotToggle?.isChecked != false && reviewedDataUrl != null && reviewedSha256 != null) JSONObject().put("dataUrl", reviewedDataUrl).put("sha256", reviewedSha256).put("reviewed", true).put("sensitiveDataChecked", true).put("redacted", false).toString() else null
         sendingScreenshot = if (omitScreenshot) OMIT_SCREENSHOT else image
-        val save = prefs.edit().putString("sendingOp", op).putString("sendingText", text)
+        val sentRevision = draftRevision; val draftTarget = pocketId
+        val save = prefs.edit().putString("sendingOp", op).putString("sendingText", text).putLong("sendingDraftRevision", sentRevision)
         save.putString("sendingScreenshot", sendingScreenshot)
         save.apply()
         val expected = binding; val contextSession = contextId; val generation = viewGeneration; val transport = AgentTransport(owner)
         ioPool.execute { try {
             val body = JSONObject().put("opId", op).put("input", text); if (omitScreenshot) body.put("screenshot", JSONObject.NULL) else image?.let { body.put("screenshot", JSONObject(it)) }
-            val result = transport.request(expected, "/v1/context-agent/sessions/${segment(contextSession)}/runs", body)
+            val result = extension(transport, selected).send(expected,contextSession,body)
+            if (result.optString("status") == "accepted" && draftTarget.isNotEmpty() && sentRevision > 0)
+                AgentStore(owner).use { it.retireSessionDraft(selected.scope(expected), draftTarget, sentRevision) }
             main.post { if (service !== owner || contextId != contextSession || binding != expected || viewGeneration != generation) return@post; sendInFlight = false; when (result.optString("status")) {
                 "accepted" -> {
-                    val clear = contextShouldClearDraft(input?.text?.toString().orEmpty(), text)
+                    val clear = draftRevision == sentRevision && contextShouldClearDraft(input?.text?.toString().orEmpty(), text)
                     sendingOp = ""; sendingText = ""; sendingScreenshot = null
-                    val edit = prefs.edit().remove("sendingOp").remove("sendingText").remove("sendingScreenshot")
-                    if (clear) { input?.setText(""); edit.putString("draft:$contextSession", "") }
+                    val edit = prefs.edit().remove("sendingOp").remove("sendingText").remove("sendingScreenshot").remove("sendingDraftRevision")
+                    if (clear) { applyingDraft = true; input?.setText(""); applyingDraft = false; edit.remove("draft:$contextSession") }
                     edit.apply(); selectedRunId = ""; stopAgentStream(); updateStatus(""); refreshRun()
                 }
-                "rejected" -> { sendingOp = ""; sendingText = ""; sendingScreenshot = null; prefs.edit().remove("sendingOp").remove("sendingText").remove("sendingScreenshot").apply(); updateStatus("Verzoek niet geaccepteerd.") }
+                "rejected" -> { sendingOp = ""; sendingText = ""; sendingScreenshot = null; prefs.edit().remove("sendingOp").remove("sendingText").remove("sendingScreenshot").remove("sendingDraftRevision").apply(); updateStatus("Verzoek niet geaccepteerd.") }
                 else -> { unresolvedRunOp = op; updateStatus(UiStyle.label("Outcome uncertain; checking the existing request.", "Uitkomst onzeker; de bestaande aanvraag wordt gecontroleerd.")); recoverSession() }
             }; refreshHistory() }
         } catch (_: Exception) { main.post { if (service === owner && contextId == contextSession && binding == expected && viewGeneration == generation) {
@@ -613,8 +816,10 @@ internal object ContextAgentPopup {
 
     private fun refreshHistory() {
         val owner = service ?: return; val id = pocketId.ifEmpty { return }; val expected = binding; val offset = historyOffset; val generation = viewGeneration; val transport = AgentTransport(owner)
+        val selected = source ?: return
+        if (!supports(AgentCapability.HISTORY, selected)) return
         ioPool.execute { try {
-            val response = transport.request(expected, "/v1/agents/sessions/${segment(id)}/history?offset=$offset&limit=100")
+            val response = read(transport, expected, selected, AgentQuery.History(id,offset))
             require(response.optString("sessionId", id) == id)
             val page = response.optJSONObject("page") ?: return@execute; val data = page.optJSONArray("data") ?: return@execute
             val rows = mutableListOf<Pair<String,String>>()
@@ -631,8 +836,10 @@ internal object ContextAgentPopup {
 
     private fun chooseRun(offset: Int) {
         val owner = service ?: return; val session = pocketId.ifEmpty { return }; val expected = binding; val generation = viewGeneration
+        val selected = source ?: return
+        if (!supportsRuns(selected)) return
         ioPool.execute { try {
-            val page = AgentTransport(owner).request(expected, "/v1/agents/sessions/${segment(session)}/runs?offset=$offset&limit=50")
+            val page = read(AgentTransport(owner), expected, selected, AgentQuery.Runs(session,offset))
             require(page.optString("sessionId") == session)
             val runs = page.optJSONArray("runs") ?: JSONArray(); val next = (page.opt("nextOffset") as? Number)?.toInt()
             main.post { if (service !== owner || pocketId != session || binding != expected || viewGeneration != generation) return@post
@@ -658,6 +865,7 @@ internal object ContextAgentPopup {
     }
 
     private fun chooseReceipt(offset: Int) {
+        if (!supports(AgentCapability.RECEIPTS)) return
         val owner = service ?: return; val selected = source ?: return; val session = pocketId.ifEmpty { return }; val expected = binding; val generation = viewGeneration
         ioPool.execute { try {
             val store = AgentStore(owner); val actions = try { store.actions(selected.scope(expected), offset = offset, limit = 51) } finally { store.close() }
@@ -685,7 +893,7 @@ internal object ContextAgentPopup {
         if (action.status == "uncertain") bar.addView(Button(owner).apply { this.text = UiStyle.label("Check receipt", "Bewijs controleren"); isAllCaps = false; setOnClickListener {
             isEnabled = false
             ioPool.execute {
-                val result = try { val store = AgentStore(owner); try { AgentActions(store, AgentTransport(owner)).reconcile(expected, selected, action.opId) } finally { store.close() } } catch (_: Exception) { null }
+                val result = try { val store = AgentStore(owner); try { AgentActions(store, AgentTransport(owner), providers).reconcile(expected, selected, action.opId) } finally { store.close() } } catch (_: Exception) { null }
                 main.post { if (service === owner && pocketId == session && binding == expected && viewGeneration == generation && source?.scope(expected) == selected.scope(expected)) {
                     if (result == null || result.action.status == "uncertain") { updateStatus(UiStyle.label("Receipt still uncertain.", "Bewijs nog onzeker.")); isEnabled = true }
                     else { showReceipt(result.action, selected, expected, session, generation); refreshRun() }
@@ -696,25 +904,27 @@ internal object ContextAgentPopup {
         bar.addView(Button(owner).apply { this.text = UiStyle.label("Close", "Sluiten"); setOnClickListener { slot.removeAllViews(); slot.visibility = View.GONE } }); slot.addView(bar); applyPopupTheme(slot)
     }
 
+    private fun supportsRuns(selected: AgentSource) = listOf(AgentCapability.EVENTS, AgentCapability.CANCEL, AgentCapability.APPROVALS, AgentCapability.QUESTIONS).any { supports(it, selected) }
+
     private fun refreshRun() {
         val owner = service ?: return; val id = pocketId.ifEmpty { return }; val expected = binding; val previousPartial = partialResponse; val previousRun = activeRun; val generation = viewGeneration; val selectedRun = selectedRunId
-        if (!runRefreshGate.request()) return
+        val selected = source ?: return
+        if (!supportsRuns(selected) || !runRefreshGate.request()) return
         ioPool.execute { try {
-            val session = AgentTransport(owner).request(expected, "/v1/agents/sessions/${segment(id)}")
+            val session = read(AgentTransport(owner), expected, selected, AgentQuery.Session(id))
             require(session.optString("id") == id)
-            val selected = source
-            require(selected != null && (!session.has("sourceId") || session.optString("sourceId") == selected.id))
+            require(session.optString("sourceId", selected.id) == selected.id)
             val run = session.optJSONArray("runs")?.optJSONObject(0)
             val state = run?.optString("status").orEmpty()
             val runId = selectedRun.ifEmpty { run?.optString("id").orEmpty() }
-            val fresh = if (runId.isNotEmpty()) AgentTransport(owner).request(expected, "/v1/agents/runs/${segment(runId)}").also { require(it.optString("id") == runId && it.optString("sessionId") == id) } else null
+            val fresh = if (runId.isNotEmpty()) read(AgentTransport(owner), expected, selected, AgentQuery.Run(runId)).also { require(it.optString("id") == runId && it.optString("sessionId") == id) } else null
             val running = fresh?.optString("status").orEmpty().ifBlank { state } in listOf("queued", "started", "running")
             val now = System.currentTimeMillis()
             var details = ""
             var streamCursor: Long? = null
             var partial = if (fresh?.optString("status") in listOf("queued", "started", "running") && runId == previousRun) previousPartial else ""
-            val activity = if (fresh != null) try {
-                val snapshot = readAgentEventSnapshot(AgentTransport(owner), expected, fresh)
+            val activity = if (fresh != null && supports(AgentCapability.EVENTS, selected)) try {
+                val snapshot = readAgentEventSnapshot(fresh) { after -> read(AgentTransport(owner), expected, selected, AgentQuery.Events(runId, after)) }
                 if (!snapshot.incomplete) streamCursor = snapshot.cursor
                 val events = snapshot.events
                 val projected = JSONObject(fresh.toString())
@@ -723,15 +933,15 @@ internal object ContextAgentPopup {
                 partial = agentPartialResponse(projected, events)
                 agentActivitySummary(emptyList(), projected, events)
             } catch (_: Exception) { UiStyle.label("Activity unavailable", "Activiteit niet beschikbaar") } else ""
-            val controls = fresh?.let { AgentControl.current(it, now, now) }.orEmpty()
+            val controls = fresh?.let { AgentControl.current(it, now, now) }.orEmpty().filter { supports(controlCapability(it), selected) }
             val scope = selected.scope(expected)
             val agentStore = AgentStore(owner)
             var claimedControls = emptySet<String>()
             val unresolved = try {
-                val actions = AgentActions(agentStore, AgentTransport(owner))
+                val actions = AgentActions(agentStore, AgentTransport(owner), providers)
                 val pending = if (runId.isEmpty()) emptyList() else agentStore.actions(scope, runId).filter { it.kind == "stop" && it.status == "uncertain" }
-                pending.forEach { actions.reconcile(expected, selected, it.opId) }
-                if (runId.isNotEmpty()) agentStore.actions(scope, runId).filter { it.kind in listOf("approval", "clarify") && it.status == "uncertain" }.forEach { actions.reconcile(expected, selected, it.opId) }
+                if (supports(AgentCapability.RECEIPTS, selected) && supports(AgentCapability.CANCEL, selected)) pending.forEach { actions.reconcile(expected, selected, it.opId) }
+                if (runId.isNotEmpty() && supports(AgentCapability.RECEIPTS, selected)) agentStore.actions(scope, runId).filter { it.status == "uncertain" && (it.kind == "approval" && supports(AgentCapability.APPROVALS, selected) || it.kind == "clarify" && supports(AgentCapability.QUESTIONS, selected)) }.forEach { actions.reconcile(expected, selected, it.opId) }
                 claimedControls = controls.filter { agentStore.claimed(scope, it.identity) }.map { it.identity }.toSet()
                 runId.isNotEmpty() && agentStore.unresolved(scope, "stop", runId)
             } finally { agentStore.close() }
@@ -744,7 +954,7 @@ internal object ContextAgentPopup {
                 val currentState = fresh?.optString("status").orEmpty().ifBlank { state }
                 val activityGap = fresh?.optBoolean("gap") == true || fresh?.optBoolean("payloadRetired") == true
                 runStatus?.text = listOfNotNull(if (controls.any { it.identity !in claimedControls }) UiStyle.label("Agent needs your attention", "Agent vraagt je aandacht") else currentState.takeIf { it.isNotBlank() }?.let { agentStateLabel(it) }, if (activityGap) UiStyle.label("Activity incomplete", "Activiteit onvolledig") else null).joinToString(" · ")
-                stopButton?.isEnabled = running && runId.isNotEmpty() && !stopPending && !unresolved && source?.canSend == true
+                stopButton?.isEnabled = running && runId.isNotEmpty() && !stopPending && !unresolved && selected.canSend && supports(AgentCapability.CANCEL, selected)
                 if (unresolved) updateStatus(UiStyle.label("Stop outcome uncertain; checking the receipt.", "Uitkomst van stoppen onzeker; ontvangst wordt gecontroleerd."))
                 else if (stopUncertain) updateStatus("")
                 stopUncertain = unresolved
@@ -767,10 +977,12 @@ internal object ContextAgentPopup {
 
     /** Stream frames wake the existing validated snapshot path; they never acknowledge or write actions. */
     private fun startAgentStream(owner: AccessibilityService, expected: String, session: String, run: String, cursor: Long) {
+        val selected = source ?: return
+        if (!supports(AgentCapability.STREAM, selected)) return
         if (streamRun == run && streamCancel?.cancelled == false) return
         stopAgentStream(); val cancellation = AgentCancellation(); streamCancel = cancellation; streamRun = run
         streamPool.execute {
-            try { AgentTransport(owner).stream(expected, run, cursor, cancellation) { frame ->
+            try { providers.require(selected).stream(AgentTransport(owner), expected, selected, run, cursor, cancellation, null) { frame ->
                 if (frame.type == "agent.event" || frame.type == "resync") main.post {
                     if (service === owner && pocketId == session && binding == expected && streamCancel === cancellation && !streamRefreshScheduled) {
                         streamRefreshScheduled = true; main.postDelayed(streamRefresh, 300)
@@ -814,7 +1026,7 @@ internal object ContextAgentPopup {
                 }
             }
             val row = LinearLayout(owner)
-            fun button(label: String, choice: String) { row.addView(Button(owner).apply { text = label; isAllCaps = false; isEnabled = control.identity !in claimed; setOnClickListener {
+            fun button(label: String, choice: String) { row.addView(Button(owner).apply { text = label; isAllCaps = false; minHeight = (48*resources.displayMetrics.density).toInt(); minimumHeight = minHeight; minWidth = minHeight; minimumWidth = minHeight; isEnabled = control.identity !in claimed; setOnClickListener {
                 val answer = field?.text?.toString().orEmpty(); if (field != null && answer.isBlank()) { field.requestFocus(); return@setOnClickListener }
                 for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = false
                 submitAgentControl(control, selected, expected, session, answer, choice, draftKey)
@@ -833,16 +1045,19 @@ internal object ContextAgentPopup {
         applyPopupTheme(slot)
     }
 
+    private fun controlCapability(control: AgentControl) = if (control.kind == "approval") AgentCapability.APPROVALS else AgentCapability.QUESTIONS
+
     private fun submitAgentControl(control: AgentControl, selected: AgentSource, expected: String, session: String, answer: String, choice: String, draftKey: String) {
         val owner = service ?: return; val generation = viewGeneration
+        if (!supports(controlCapability(control), selected) || !selected.canSend) return
         ioPool.execute {
             val result = try {
                 val transport = AgentTransport(owner); val store = AgentStore(owner)
                 try {
-                    val run = transport.request(expected, "/v1/agents/runs/${segment(control.runId)}")
+                    val run = read(transport, expected, selected, AgentQuery.Run(control.runId))
                     require(run.optString("id") == control.runId && run.optString("sessionId", session) == session)
                     store.putRun(selected.scope(expected), session, run)
-                    AgentActions(store, transport).answer(expected, selected, control, answer, choice)
+                    AgentActions(store, transport, providers).answer(expected, selected, control, answer, choice)
                 } finally { store.close() }
             } catch (_: Exception) { null }
             main.post { if (service === owner && pocketId == session && binding == expected && viewGeneration == generation) {
@@ -860,12 +1075,12 @@ internal object ContextAgentPopup {
 
     private fun stopRun() {
         val owner = service ?: return; val selected = source ?: return; val run = activeRun.ifEmpty { return }; val expected = binding; val id = pocketId; val generation = viewGeneration
-        if (stopPending || !selected.enabled || !selected.canSend) return
+        if (stopPending || !selected.enabled || !selected.canSend || !supports(AgentCapability.CANCEL, selected)) return
         stopPending = true; stopButton?.isEnabled = false
         ioPool.execute {
             val result = try {
                 val transport = AgentTransport(owner); val agentStore = AgentStore(owner)
-                try { AgentActions(agentStore, transport).dispatch(expected, selected, "stop", run, "/v1/agents/runs/${segment(run)}/actions", JSONObject().put("opId", UUID.randomUUID().toString()).put("kind", "stop")) } finally { agentStore.close() }
+                try { AgentActions(agentStore, transport, providers).dispatch(expected, selected, "stop", run, JSONObject().put("opId", UUID.randomUUID().toString()).put("kind", "stop")) } finally { agentStore.close() }
             } catch (_: Exception) { null }
             main.post { if (service === owner && pocketId == id && binding == expected && viewGeneration == generation) {
                 stopPending = false
@@ -880,9 +1095,10 @@ internal object ContextAgentPopup {
     }
 
     private fun refreshProposals() {
-        val owner = service ?: return; val id = contextId.ifEmpty { return }; val expected = binding; val transport = AgentTransport(owner);val generation=viewGeneration
+        val owner = service ?: return; val id = contextId.ifEmpty { return }; val selected = source ?: return; val expected = binding; val transport = AgentTransport(owner);val generation=viewGeneration
+        if (!supports(AgentCapability.CONTEXT_PROPOSALS, selected)) return
         ioPool.execute { try {
-            val page = transport.request(expected, "/v1/context-agent/sessions/${segment(id)}/proposals?limit=50")
+            val page = extension(transport, selected).proposals(expected,id)
             val array = page.optJSONArray("proposals") ?: JSONArray(); val rows = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let { JSONObject(it.toString()) } }
             main.post { if (service !== owner || contextId != id || viewGeneration!=generation) return@post; proposals = rows; renderProposals(); recoverDocumentResults(owner,rows) }
         } catch (_: Exception) { }
@@ -910,19 +1126,22 @@ internal object ContextAgentPopup {
         slot.visibility=if(slot.childCount>0)View.VISIBLE else View.GONE
     }
 
+    private fun proposalKey(kind:String, id:String, selected:AgentSource, expected:String=binding):String =
+        if (selected.providerId=="hermes") "$kind:$id" else "$kind:${selected.scope(expected)}:$id"
+
     private fun cancelProposal(p: JSONObject) {
-        val owner = service ?: return; val id = p.optString("id"); if (id.isEmpty()) return
+        val owner = service ?: return; val selected = source ?: return; val id = p.optString("id"); if (id.isEmpty() || !supports(AgentCapability.CONTEXT_PROPOSALS, selected)) return
         val transport = AgentTransport(owner); val expected = binding;val generation=viewGeneration
-        ioPool.execute { try { transport.request(expected, "/v1/context-agent/proposals/${segment(id)}/cancel", JSONObject()); main.post { if (service === owner && viewGeneration==generation) { updateStatus("Voorstel geannuleerd."); refreshProposals() } } } catch (_: Exception) { main.post { if(service===owner&&viewGeneration==generation)updateStatus("Annuleren kon niet worden bevestigd; controleer de voorstelstatus.") } } }
+        ioPool.execute { try { extension(transport, selected).cancelProposal(expected,id); main.post { if (service === owner && viewGeneration==generation) { updateStatus("Voorstel geannuleerd."); refreshProposals() } } } catch (_: Exception) { main.post { if(service===owner&&viewGeneration==generation)updateStatus("Annuleren kon niet worden bevestigd; controleer de voorstelstatus.") } } }
     }
 
     private fun confirmProposal(p: JSONObject) {
-        val owner = service ?: return; val id = p.optString("id"); val state=p.optString("status")
-        if (id.isEmpty() || state !in listOf("prepared", "awaiting_device")) return
+        val owner = service ?: return; val selected = source ?: return; val id = p.optString("id"); val state=p.optString("status")
+        if (id.isEmpty() || !supports(AgentCapability.CONTEXT_PROPOSALS, selected) || state !in listOf("prepared", "awaiting_device")) return
         val preview=p.optJSONObject("preview") ?: return
         val document=preview.optString("operation") in listOf("word.replace", "sheet.update")
-        val prefs = owner.getSharedPreferences("context-agent-popup", 0); val key = "confirmOp:$id"
-        if(document && prefs.getString("documentApply:$id",null)==null){
+        val prefs = owner.getSharedPreferences("context-agent-popup", 0); val key = proposalKey("confirmOp", id, selected)
+        if(document && prefs.getString(proposalKey("documentApply", id, selected),null)==null){
             val editor=GlobalAltAccessibilityService.documentEditorProvider?.invoke()
             val problem=editor?.validateAgentEdit(preview) ?: if(editor==null) "Open het oorspronkelijke document om dit voorstel te bevestigen." else null
             if(problem!=null){updateStatus(problem);return}
@@ -933,14 +1152,14 @@ internal object ContextAgentPopup {
         val body = JSONObject().put("opId", operation).put("proposalRevision", p.optInt("revision")).put("argumentHash", p.optString("argumentHash")).put("contextDigest", p.optString("contextDigest"))
         val transport = AgentTransport(owner); val expected = binding; val generation=viewGeneration
         updateStatus("Voorstel wordt uitgevoerd…")
-        ioPool.execute { try { val result = transport.request(expected, "/v1/context-agent/proposals/${segment(id)}/confirm", body); main.post { if (service === owner && viewGeneration==generation) {
+        ioPool.execute { try { val result = extension(transport, selected).confirmProposal(expected,id,body); main.post { if (service === owner && viewGeneration==generation) {
             if(document && result.optString("status")=="awaiting_device")applyDocumentProposal(owner,result,operation)
             else {if (result.optString("status") in listOf("accepted", "rejected")) prefs.edit().remove(key).apply(); updateStatus(if (result.optString("status") == "accepted") "Voorstel geaccepteerd." else "Voorstelstatus bijgewerkt."); refreshProposals()}
         } } } catch (_: Exception) { main.post { if(service===owner&&viewGeneration==generation){updateStatus("Uitkomst onzeker. Dezelfde bevestiging blijft bewaard; controleer voorstelstatus."); refreshProposals()} } } }
     }
 
     private fun applyDocumentProposal(owner:AccessibilityService,p:JSONObject,op:String){
-        val id=p.optString("id");val preview=p.optJSONObject("preview")?:return;val prefs=owner.getSharedPreferences("context-agent-popup",0);val stateKey="documentApply:$id"
+        val selected=source?:return;val expected=binding;val id=p.optString("id");val preview=p.optJSONObject("preview")?:return;val prefs=owner.getSharedPreferences("context-agent-popup",0);val stateKey=proposalKey("documentApply", id, selected, expected)
         when(prefs.getString(stateKey,null)){
             "accepted"->{sendDocumentResult(owner,id,op,"accepted","applied");return}
             "rejected"->{sendDocumentResult(owner,id,op,"rejected","stale_document");return}
@@ -954,16 +1173,17 @@ internal object ContextAgentPopup {
         try{editor!!.applyAgentEdit(preview){ok,message->
             documentAppliesInFlight.remove(id)
             val recorded=prefs.edit().putString(stateKey,if(ok)"accepted" else "save_failed").commit();updateStatus(message)
-            if(recorded)sendDocumentResult(owner,id,op,if(ok)"accepted" else "uncertain",if(ok)"applied" else "save_failed")
-            else sendDocumentResult(owner,id,op,"uncertain","local_outcome_unknown")
+            if(recorded)sendDocumentResult(owner,id,op,if(ok)"accepted" else "uncertain",if(ok)"applied" else "save_failed",selected,expected)
+            else sendDocumentResult(owner,id,op,"uncertain","local_outcome_unknown",selected,expected)
         }}catch(_:Exception){documentAppliesInFlight.remove(id);updateStatus("Uitkomst onzeker; controleer het document.");sendDocumentResult(owner,id,op,"uncertain","local_outcome_unknown")}
     }
 
     private fun recoverDocumentResults(owner:AccessibilityService,rows:List<JSONObject>){
+        val selected=source?:return
         val prefs=owner.getSharedPreferences("context-agent-popup",0)
         rows.filter{it.optString("status")=="awaiting_device"}.forEach{p->
             val id=p.optString("id");val op=p.optString("confirmOp");if(id.isEmpty()||op.isEmpty()||id in documentAppliesInFlight)return@forEach
-            when(prefs.getString("documentApply:$id",null)){
+            when(prefs.getString(proposalKey("documentApply", id, selected),null)){
                 "accepted"->sendDocumentResult(owner,id,op,"accepted","applied")
                 "rejected"->sendDocumentResult(owner,id,op,"rejected","stale_document")
                 "save_failed"->sendDocumentResult(owner,id,op,"uncertain","save_failed")
@@ -971,12 +1191,12 @@ internal object ContextAgentPopup {
             }
         }
     }
-    private fun sendDocumentResult(owner:AccessibilityService,id:String,op:String,state:String,code:String){
-        if(!documentResultsInFlight.add(id))return
-        val expected=binding;val transport=AgentTransport(owner);val prefs=owner.getSharedPreferences("context-agent-popup",0)
+    private fun sendDocumentResult(owner:AccessibilityService,id:String,op:String,state:String,code:String, selected:AgentSource? = source, expected:String = binding){
+        if(selected==null||!documentResultsInFlight.add(id))return
+        val transport=AgentTransport(owner);val prefs=owner.getSharedPreferences("context-agent-popup",0)
         ioPool.execute{try{
-            transport.request(expected,"/v1/context-agent/proposals/${segment(id)}/result",JSONObject().put("opId",op).put("status",state).put("code",code))
-            prefs.edit().remove("confirmOp:$id").apply()
+            extension(transport, selected).proposalResult(expected,id,JSONObject().put("opId",op).put("status",state).put("code",code))
+            prefs.edit().remove(proposalKey("confirmOp", id, selected, expected)).apply()
             main.post{documentResultsInFlight.remove(id);if(service===owner){updateStatus(if(state=="accepted")"Document bijgewerkt." else "Controleer de documentstatus.");refreshProposals()}}
         }catch(_:Exception){main.post{documentResultsInFlight.remove(id);if(service===owner){updateStatus("Documentstatus kon niet worden bevestigd; controleer het voorstel.")}}}}
     }

@@ -7,7 +7,7 @@ import android.view.*
 import android.view.accessibility.AccessibilityNodeInfo
 import nl.tader.agenda.AgendaApp
 import nl.tader.bridge.*
-import nl.tader.chat.ChatTransport
+import nl.tader.network.OfficeTransport
 import nl.tader.toolkit.*
 import org.json.*
 import java.io.File
@@ -21,7 +21,7 @@ object CalendarNetworkChecks {
  fun run(i:Instrumentation,a:Activity,url:String,token:String,source:String){
   val prefix="calendar-test-${System.currentTimeMillis()}-";val database=prefix+"sqlite";val file=File(i.targetContext.filesDir,database)
   val context=object:ContextWrapper(i.targetContext){override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences(prefix+name,mode)}
-  val transport=ChatTransport(context);transport.configure(url,token);val clientId=UUID.randomUUID().toString();var heartbeat=0L
+  val transport=OfficeTransport(context);transport.configure(url,token);val clientId=UUID.randomUUID().toString();var heartbeat=0L
   fun <T> ui(block:()->T):T{var result:T?=null;var error:Throwable?=null;i.runOnMainSync{try{result=block()}catch(e:Throwable){error=e}};error?.let{throw it};@Suppress("UNCHECKED_CAST") return result as T}
   fun request(path:String,body:JSONObject?=null):JSONObject{val done=CountDownLatch(1);var result:JSONObject?=null;var error="";ui{transport.request(path,body,{result=it;done.countDown()},{error=it;done.countDown()})};check(done.await(40,TimeUnit.SECONDS)){"Fixture HTTP timeout"};check(error.isEmpty()){error};return result!!}
   fun call(op:String,extra:JSONObject=JSONObject()):Any{extra.put("op",op).put("db",file.absolutePath);val result=JSONObject(String(Native.request(extra.toString().toByteArray(Charsets.UTF_8)),Charsets.UTF_8));check(result.optBoolean("ok")){result.optString("error")};return result.get("value")}
