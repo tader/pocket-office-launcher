@@ -55,7 +55,8 @@ launcher or standalone FreeCell APK for signing outside CI. CI debug APKs use a 
 are development artifacts; they are not a stable update channel.
 
 For an installable release APK, set these four repository secrets on
-`tader/pocket-office-launcher` (suite) or `tader/pocket-office-freecell` (standalone game):
+`tader/pocket-office-launcher` (suite), `tader/pocket-office-chat` (standalone Chat) and
+`tader/pocket-office-freecell` (standalone game). Chat release delivery requires them.
 
 - `ANDROID_KEYSTORE_BASE64`: base64 encoding of the selected release keystore.
 - `ANDROID_KEYSTORE_PASSWORD`: keystore password.
@@ -69,6 +70,58 @@ credentials and the keystore are never release artifacts. Android version names
 come from `VERSION`, and version codes use the release workflow's monotonic run
 number. If a previously distributed app has a larger version code, increase the
 `ANDROID_VERSION_CODE_OFFSET` repository variable before releasing an update.
+
+### Publisher identity
+
+All three APKs share one self-signed publisher key, created 2026-12-10. The Chat
+broker requires Core and Chat signatures to match, and the System App Store and
+in-app updates only accept APKs signed like the installed app. A different key
+therefore needs an uninstall and reinstall on every device (local data is lost).
+
+- Key: PKCS12 keystore, RSA 4096, alias `pocket-office`, valid until 2056.
+- Certificate SHA-256:
+  `92ea439e751539992052c1d53ed79f06ea66112b8ca9c4ee062151ce069ff9d5`
+
+The maintainer keeps the keystore outside every repository, in a private folder
+(`~/.pocket-office/signing/`, mode `700`) with a backup in a password manager:
+
+| File | Secret |
+| --- | --- |
+| `keystore.base64` | `ANDROID_KEYSTORE_BASE64` |
+| `password.txt` | `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD` (identical for PKCS12) |
+| `alias.txt` | `ANDROID_KEY_ALIAS` |
+
+Never commit these files, paste them into issues or chat, or put them in URLs.
+
+### Provisioning another repository
+
+Only repositories that build a standalone APK need the secrets. Library-only
+components (agenda, word, sheet, ...) never sign anything.
+
+1. Make sure the repository's release workflow passes secrets to the reusable
+   workflow (`secrets: inherit`) and that its Gradle app module reads
+   `POCKET_SIGNING_STORE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+   `ANDROID_KEY_PASSWORD` (see `suite/build.gradle.kts`).
+2. With `gh` signed in as an account with admin rights on the repository, set the
+   secrets from the files, so the values never appear on screen or in shell history:
+
+   ```sh
+   D=~/.pocket-office/signing; R=tader/pocket-office-<repo>
+   gh secret set ANDROID_KEYSTORE_BASE64 -R $R < $D/keystore.base64
+   gh secret set ANDROID_KEYSTORE_PASSWORD -R $R < $D/password.txt
+   gh secret set ANDROID_KEY_PASSWORD -R $R < $D/password.txt
+   gh secret set ANDROID_KEY_ALIAS -R $R < $D/alias.txt
+   gh secret list -R $R
+   ```
+
+3. Check the signature of the next release APK against the certificate above:
+
+   ```sh
+   apksigner verify --print-certs <downloaded>.apk | grep SHA-256
+   ```
+
+4. If the System App Store should offer the new APK, add it to the store catalog
+   (`pocket-office-system`, `store/StoreCatalog.kt`).
 
 ## Server images
 
