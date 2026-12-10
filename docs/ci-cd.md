@@ -73,17 +73,24 @@ number. If a previously distributed app has a larger version code, increase the
 
 ### Publisher identity
 
-All three APKs share one self-signed publisher key, created 2026-12-10. The Chat
-broker requires Core and Chat signatures to match, and the System App Store and
-in-app updates only accept APKs signed like the installed app. A different key
-therefore needs an uninstall and reinstall on every device (local data is lost).
+All three APKs share one self-signed publisher key. The Chat broker requires Core
+and Chat signatures to match, and the System App Store and in-app updates only
+accept APKs signed like the installed app. A different key therefore needs an
+uninstall and reinstall on every device (local data is lost).
 
-- Key: PKCS12 keystore, RSA 4096, alias `pocket-office`, valid until 2056.
+The publisher is the maintainer's original Android debug key (`androiddebugkey`,
+PKCS12, valid until 2056), kept because the installed APKs were signed with it.
+Its store and key password is the well-known debug default, so the keystore file
+itself is the only secret: never share it, and keep a backup.
+
 - Certificate SHA-256:
-  `92ea439e751539992052c1d53ed79f06ea66112b8ca9c4ee062151ce069ff9d5`
+  `1e72cab42b58f76797cd3420da12958744fc6ea54f3cbd4894c8ed072913eec4`
+- Pinned in `pocket-office-chat` `.github/scripts/build-chat.py` (Chat releases fail
+  on any other signer) and `pocket-office-system` `store/StoreCatalog.kt`. Changing
+  the key means changing both pins and reinstalling every app.
 
-The maintainer keeps the keystore outside every repository, in a private folder
-(`~/.pocket-office/signing/`, mode `700`) with a backup in a password manager:
+The maintainer keeps a copy outside every repository, in a private folder
+(`~/.pocket-office/signing/`, mode `700`), with a backup in a password manager:
 
 | File | Secret |
 | --- | --- |
