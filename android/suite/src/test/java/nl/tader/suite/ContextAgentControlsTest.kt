@@ -105,11 +105,14 @@ class ContextAgentControlsTest {
   val approval=AgentControl("run","approval","a",null,JSONObject().put("command","fixture command"))
   render(listOf(approval),setOf(approval.identity));val buttons=views(slot).filterIsInstance<Button>();assertEquals(2,buttons.size);assertTrue(buttons.all{!it.isEnabled});val minimum=(48*owner.resources.displayMetrics.density+.5f).toInt();assertTrue(buttons.all{it.minimumHeight>=minimum&&it.minimumWidth>=minimum})
  }
- @Test fun suggestedAnswerFillsDraftAndSurvivesRefresh(){
+ @Test fun offeredChoiceSelectionSurvivesRefreshAndOtherRevealsFreeText(){
   val question=AgentControl("run","clarify","choice",1,JSONObject().put("question","Choose").put("choices",org.json.JSONArray().put("Option A").put("Option B")))
-  render(listOf(question));val option=views(slot).filterIsInstance<Button>().first{it.text.toString()=="Option B"};option.performClick()
-  val field=views(slot).filterIsInstance<EditText>().single();assertEquals("Option B",field.text.toString());assertEquals(field.length(),field.selectionStart)
-  render(emptyList());render(listOf(question));assertEquals("Option B",views(slot).filterIsInstance<EditText>().single().text.toString())
+  render(listOf(question));views(slot).first{it.tag=="agent-question-choice-2"}.performClick()
+  val other={views(slot).filterIsInstance<EditText>().first{it.tag=="agent-question-other"}}
+  assertEquals(View.GONE,other().visibility);assertNotNull(views(slot).filterIsInstance<EditText>().firstOrNull{it.tag=="agent-question-comment"})
+  render(emptyList());render(listOf(question))
+  assertTrue((views(slot).first{it.tag=="agent-question-choice-2"} as android.widget.TextView).text.startsWith("◉"))
+  views(slot).first{it.tag=="agent-question-choice-3"}.performClick();assertEquals(View.VISIBLE,other().visibility)
  }
 
  @Test fun selectingRunResetsPartialOutputAndCanReturnToFollowingLatest(){
