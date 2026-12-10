@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/tader/pocket-office-launcher/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* **suite:** command-bar context agent popup ([b7d8424](https://github.com/tader/pocket-office-launcher/commit/b7d842471ec48c086d07de5e8f07338b2d6f38e4))
+* **suite:** command-bar context agent popup ([e775c62](https://github.com/tader/pocket-office-launcher/commit/e775c62e0f530eced2797ab71b8003e8a13c5c3b))
+
 ## 0.3.0 (2026-12-07)
 
 - Move human Chat into the separate Pocket Office Chat app; Core now hosts the Agent and its context popup.
