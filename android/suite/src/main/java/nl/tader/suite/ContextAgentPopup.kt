@@ -22,6 +22,8 @@ import nl.tader.agent.AgentTransport
 import nl.tader.agent.AgentFailure
 import nl.tader.agent.AgentActions
 import nl.tader.agent.AgentAction
+import nl.tader.agent.AgentRichText
+import nl.tader.agent.AgentQuestionCard
 import nl.tader.agent.AgentStore
 import nl.tader.agent.AgentControl
 import nl.tader.agent.AgentCancellation
@@ -60,6 +62,30 @@ internal fun contextPopupPlacement(
     val (top, bottom) = if (frameTop < frameBottom) frameTop to frameBottom else topLimit to bottomLimit
     val (y, height) = popupWindowBounds(displayHeight, top, displayHeight - bottom, desiredHeight)
     return (y - topLimit) to height
+}
+
+/**
+ * Command bar (option C): anchored to the bottom of the usable frame, growing upward with its
+ * content up to [cap]. Same frame clipping as [contextPopupPlacement]; y is relative to the top limit.
+ */
+internal fun commandBarPlacement(
+    displayHeight: Int,
+    parentTop: Int,
+    insetBottom: Int,
+    visibleTop: Int,
+    visibleBottom: Int,
+    contentHeight: Int,
+    cap: Int,
+    margin: Int
+): Pair<Int, Int> {
+    val topLimit = parentTop.coerceIn(0, displayHeight - 1)
+    val bottomLimit = (displayHeight - insetBottom).coerceIn(topLimit + 1, displayHeight)
+    val frameTop = maxOf(topLimit, visibleTop)
+    val frameBottom = minOf(bottomLimit, visibleBottom)
+    val (top, bottom) = if (frameTop < frameBottom) frameTop to frameBottom else topLimit to bottomLimit
+    val available = (bottom - top - margin).coerceAtLeast(1)
+    val height = contentHeight.coerceIn(1, minOf(cap.coerceAtLeast(1), available))
+    return ((bottom - margin - height).coerceAtLeast(top) - topLimit) to height
 }
 
 internal object ContextAgentPopup {
@@ -122,6 +148,14 @@ internal object ContextAgentPopup {
     private var contextId = ""
     private var pocketId = ""
     private var openFullButton:Button?=null
+    private var contextLabel: TextView? = null
+    /** What the agent will see: the captured app and document, never the raw excerpt. */
+    internal fun contextStripText(): String {
+        val c = suppliedCapture
+        val parts = listOf(c?.optString("app").orEmpty(), c?.optJSONObject("context")?.optString("label").orEmpty())
+            .filter { it.isNotBlank() && it != "Screen" && it != "Current screen" }.distinct()
+        return parts.joinToString(" · ").ifBlank { UiStyle.label("Current screen", "Huidig scherm") }
+    }
     private var nativeSessionId = ""
     private var sendingOp = ""
     private var sendInFlight = false
@@ -426,15 +460,17 @@ internal object ContextAgentPopup {
         val card = createCard(owner,prefs)
 
         val wm = owner.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
-        val desired = (owner.resources.displayMetrics.heightPixels * .84f).toInt()
+        // Starts as the bar alone; queueResize grows it upward to fit the conversation, at most 62% of the display.
+        val desired = (owner.resources.displayMetrics.heightPixels * .62f).toInt()
         val params = WindowManager.LayoutParams(
-            (owner.resources.displayMetrics.widthPixels * .70f).toInt(),
-            desired,
+            (owner.resources.displayMetrics.widthPixels * .84f).toInt(),
+            dp(96),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL // y comes from commandBarPlacement
+            y = (owner.resources.displayMetrics.heightPixels - dp(96) - dp(6)).coerceAtLeast(0)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 setFitInsetsTypes(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -473,7 +509,10 @@ internal object ContextAgentPopup {
                         insetBottom = maxOf(insetBottom, displayHeight - (offsets[1] - displayTop + card.height - overlap))
                     }
                 }
-                val (y, height) = contextPopupPlacement(displayHeight, parentTop, insetBottom, visible.top - displayTop, visible.bottom - displayTop, desired)
+                // Content height: measure with unbounded height so the transcript reports its full size.
+                card.measure(View.MeasureSpec.makeMeasureSpec(params.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                val cap = desired.coerceAtMost((displayHeight * .62f).toInt())
+                val (y, height) = commandBarPlacement(displayHeight, parentTop, insetBottom, visible.top - displayTop, visible.bottom - displayTop, card.measuredHeight, cap, dp(6))
                 if (params.y == y && params.height == height) return@postOnAnimation
                 params.y = y
                 params.height = height
@@ -501,33 +540,21 @@ internal object ContextAgentPopup {
         val density=owner.resources.displayMetrics.density
         fun dp(n:Int)=(n*density+.5f).toInt()
         val t=UiStyle.current()
+        // Option C, command bar: transcript above, a slim context strip, and the input bar at the bottom.
+        // The window starts as just the bar and grows upward as the conversation needs room (see commandBarPlacement).
         val card = LinearLayout(owner).apply {
             orientation = LinearLayout.VERTICAL
             tag = "popup-root"
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setPadding(dp(6), dp(3), dp(6), dp(4))
             background = GradientDrawable().apply { setColor(t.paper); setStroke(dp(1), t.ink); cornerRadius = dp(5).toFloat() }
             elevation = dp(8).toFloat()
         }
         cardRoot = card
-        val header = LinearLayout(owner).apply { orientation = LinearLayout.VERTICAL }
-        val bar = LinearLayout(owner).apply { gravity = Gravity.CENTER_VERTICAL }
         fun compactButton(glyph:String,label:String,action:()->Unit)=Button(owner).apply {
-            text=glyph;contentDescription=label;tooltipText=label;isAllCaps=false;textSize=18f
+            text=glyph;contentDescription=label;tooltipText=label;isAllCaps=false;textSize=16f
             minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0;setPadding(0,0,0,0)
             setOnClickListener{action()}
         }
-        sourcePicker = Spinner(owner).apply { tag="context-profile";minimumHeight=dp(32);contentDescription=UiStyle.label("Agent profile","Agentprofiel") }
-        sourcePicker?.isEnabled = contextId.isEmpty() && captureOp.isEmpty()
-        bar.addView(sourcePicker, LinearLayout.LayoutParams(0, dp(32), 1f))
-        newSessionButton = compactButton("＋",UiStyle.label("New session","Nieuwe sessie")){requestNewSession()}.apply{tag="context-new"}
-        bar.addView(newSessionButton, LinearLayout.LayoutParams(dp(32), dp(32)))
-        bar.addView(compactButton("×",UiStyle.label("Close","Sluiten")){hide()}.apply{tag="context-close"}, LinearLayout.LayoutParams(dp(32), dp(32)))
-        openFullButton=compactButton("↗",UiStyle.label("Open this session in Agent","Deze sessie in Agent openen")){openInAgent()}.apply{tag="context-open-agent";visibility=if(pocketId.isNotEmpty())View.VISIBLE else View.GONE}
-        bar.addView(openFullButton,LinearLayout.LayoutParams(dp(48),dp(48)))
-        header.addView(bar)
-        status = TextView(owner).apply { textSize = 11f; setTextColor(t.muted);visibility=View.GONE;tag="context-status" }
-        header.addView(status)
-        card.addView(header)
         // Only actionable questions/proposals appear, inline with the conversation.
         confirmSlot = LinearLayout(owner).apply { orientation=LinearLayout.VERTICAL;visibility=View.GONE }
         proposalSlot = LinearLayout(owner).apply { orientation=LinearLayout.VERTICAL;visibility=View.GONE }
@@ -542,10 +569,28 @@ internal object ContextAgentPopup {
             setOnClickListener{activityExpanded=!activityExpanded;renderActivity(activitySummary,activityDetails?.text?.toString().orEmpty())}
         }
         controlKeys=emptyList();activeRun="";stopPending=false;stopUncertain=false
-        scroll = ScrollView(owner).apply { isFillViewport = true; log = LinearLayout(owner).apply { orientation = LinearLayout.VERTICAL }; addView(LinearLayout(owner).apply{orientation=LinearLayout.VERTICAL;addView(log);addView(activityStatus);addView(toolDetails);addView(confirmSlot);addView(proposalSlot);addView(LinearLayout(owner).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE;addView(agentControls)})}) }
+        scroll = ScrollView(owner).apply { tag="context-transcript"; isFillViewport = true; isVerticalScrollBarEnabled=true; log = LinearLayout(owner).apply { orientation = LinearLayout.VERTICAL }; addView(LinearLayout(owner).apply{orientation=LinearLayout.VERTICAL;addView(log);addView(activityStatus);addView(toolDetails);addView(confirmSlot);addView(proposalSlot);addView(LinearLayout(owner).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE;addView(agentControls)})}) }
         card.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Context strip: what the agent will see, plus session actions. Kept at 28dp so the bar stays slim.
+        val strip = LinearLayout(owner).apply { gravity = Gravity.CENTER_VERTICAL; tag="context-strip" }
+        contextLabel = TextView(owner).apply { tag="context-label";textSize=11f;setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.END;setTextColor(t.muted);text=contextStripText() }
+        strip.addView(contextLabel, LinearLayout.LayoutParams(0, -2, 1f))
+        newSessionButton = compactButton("＋",UiStyle.label("New session (Ctrl+N)","Nieuwe sessie (Ctrl+N)")){requestNewSession()}.apply{tag="context-new"}
+        strip.addView(newSessionButton, LinearLayout.LayoutParams(dp(32), dp(28)))
+        openFullButton=compactButton("↗",UiStyle.label("Open this session in Agent","Deze sessie in Agent openen")){openInAgent()}.apply{tag="context-open-agent";visibility=if(pocketId.isNotEmpty())View.VISIBLE else View.GONE}
+        strip.addView(openFullButton,LinearLayout.LayoutParams(dp(32),dp(28)))
+        strip.addView(compactButton("×",UiStyle.label("Close (Esc)","Sluiten (Esc)")){hide()}.apply{tag="context-close"}, LinearLayout.LayoutParams(dp(32), dp(28)))
+        card.addView(strip)
+        status = TextView(owner).apply { textSize = 11f; setTextColor(t.muted);visibility=View.GONE;tag="context-status" }
+        card.addView(status)
+
+        // Input bar: @profile chip, message, screen toggle, send.
+        sourcePicker = Spinner(owner).apply { tag="context-profile";minimumHeight=dp(32);contentDescription=UiStyle.label("Agent profile (type @name to switch)","Agentprofiel (typ @naam om te wisselen)") }
+        sourcePicker?.isEnabled = contextId.isEmpty() && captureOp.isEmpty()
+
         input = EditText(owner).apply {
-            hint = UiStyle.label("Message…", "Bericht…");textSize=14f;setPadding(dp(6),dp(4),dp(6),dp(4));minHeight=dp(32); minLines = 1; maxLines = 3; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND; setText(prefs.getString("draft:$contextId", ""))
+            hint = UiStyle.label("Ask about this screen…", "Vraag iets over dit scherm…");textSize=14f;setPadding(dp(6),dp(4),dp(6),dp(4));minHeight=dp(32); minLines = 1; maxLines = 4; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND; setText(prefs.getString("draft:$contextId", ""))
             setOnEditorActionListener { _, action, event ->
                 val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN && !event.isShiftPressed
                 if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEND || enter) { send(); true } else false
@@ -562,10 +607,11 @@ internal object ContextAgentPopup {
                 override fun afterTextChanged(s: android.text.Editable?) {}
             })
         }
-        val compose = LinearLayout(owner).apply { gravity = Gravity.CENTER_VERTICAL }
+        val compose = LinearLayout(owner).apply { gravity = Gravity.CENTER_VERTICAL; tag="context-bar" }
+        compose.addView(sourcePicker, LinearLayout.LayoutParams(-2, dp(32)).apply{marginEnd=dp(4)})
         compose.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
         screenshotToggle=CheckBox(owner).apply{
-            tag="context-screenshot";text=UiStyle.label("Screenshot","Screenshot");textSize=11f;contentDescription=UiStyle.label("Include screenshot","Screenshot meesturen")
+            tag="context-screenshot";text=UiStyle.label("Screen","Scherm");textSize=11f;contentDescription=UiStyle.label("Include screenshot","Screenshot meesturen")
             minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0;setPadding(0,0,dp(2),0);isChecked=screenshotEnabled
             setOnCheckedChangeListener{_,checked->
                 screenshotRevision++
@@ -575,7 +621,7 @@ internal object ContextAgentPopup {
             }
         }
         compose.addView(screenshotToggle,LinearLayout.LayoutParams(-2,dp(32)))
-        compose.addView(compactButton("↑",UiStyle.label("Send","Stuur")){send()}.apply{tag="context-send"},LinearLayout.LayoutParams(dp(32),dp(32)))
+        compose.addView(compactButton("↑",UiStyle.label("Send (Enter)","Stuur (Enter)")){send()}.apply{tag="context-send"},LinearLayout.LayoutParams(dp(32),dp(32)))
         card.addView(compose)
         UiStyle.watch(card, "context-popup-theme") { applyPopupTheme(card) }
 
@@ -608,7 +654,7 @@ internal object ContextAgentPopup {
         sourcePicker?.onItemSelectedListener = null
         val names = found.map { "${it.label} · ${it.profile}" }
         sourcePicker?.adapter = object : ArrayAdapter<String>(owner, android.R.layout.simple_spinner_dropdown_item, names) {
-            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = super.getView(position, convertView, parent).also { (it as? TextView)?.apply{textSize=14f;setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.END};applyPopupTheme(it) }
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = super.getView(position, convertView, parent).also { (it as? TextView)?.apply{textSize=13f;setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.END;maxWidth=(150*resources.displayMetrics.density).toInt();found.getOrNull(position)?.let{s->text="@"+s.label}};applyPopupTheme(it) }
             override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = super.getDropDownView(position, convertView, parent).also { (it as? TextView)?.textSize=14f;it.setBackgroundColor(UiStyle.current().surface); applyPopupTheme(it) }
         }
         sourcePicker?.isEnabled = !pinned && found.isNotEmpty()
@@ -771,8 +817,28 @@ internal object ContextAgentPopup {
         } catch (_: Exception) { main.post { if (service === owner && contextId == id && binding == expected && viewGeneration == generation) { sessionCheckPending = false; updateComposerAvailability(); unresolvedRunOp = "recovery-failed"; updateStatus("Sessieherstel mislukt. Probeer opnieuw via Alt+Spatie.") } } } }
     }
 
+    /** `@name rest`: name matches a profile label or id (unique case-insensitive prefix). Returns true when send must stop here. */
+    private fun applyProfileMention(owner: AccessibilityService): Boolean {
+        val field = input ?: return false
+        val match = Regex("^@(\\S+)\\s*(.*)$", RegexOption.DOT_MATCHES_ALL).find(field.text.toString().trim()) ?: return false
+        val token = match.groupValues[1].lowercase(); val rest = match.groupValues[2].trim()
+        val target = contextMentionTarget(sources, token)
+            ?: run { updateStatus(UiStyle.label("No profile matches @$token.", "Geen profiel past bij @$token.")); return true }
+        applyingDraft = true; field.setText(rest); field.setSelection(rest.length); applyingDraft = false
+        if (source == target && (contextId.isNotEmpty() || captureOp.isNotEmpty())) return rest.isEmpty()
+        if (contextId.isNotEmpty() || captureOp.isNotEmpty()) {
+            if (sendingOp.isNotEmpty() || createInFlight || sendInFlight) { updateStatus(UiStyle.label("Wait for the current request before switching profile.", "Wacht op de huidige aanvraag voordat je van profiel wisselt.")); return true }
+            startNewSession(owner); field.setText(rest); field.setSelection(rest.length)
+        }
+        source = target; sourcePicker?.setSelection(sources.indexOf(target)); updateComposerAvailability()
+        updateStatus(UiStyle.label("Profile: ${target.label}", "Profiel: ${target.label}"))
+        if (rest.isNotEmpty()) main.post { send() }
+        return true
+    }
+
     private fun send() {
         val owner = service ?: return
+        if (applyProfileMention(owner)) return
         val selected = source ?: run { sourcesReady(); return }
         if (!selected.canSend || !supports(AgentCapability.SEND, selected) || sendInFlight || draftLoading) return
         if (sessionCheckPending) { updateStatus("Sessie wordt gecontroleerd."); return }
@@ -832,7 +898,7 @@ internal object ContextAgentPopup {
         } catch (_: Exception) { main.post { if (service === owner && pocketId == id && historyOffset == offset && viewGeneration == generation) updateStatus(UiStyle.label("History unavailable; try again.", "Geschiedenis niet beschikbaar; probeer opnieuw.")) } } }
     }
 
-    private fun renderRows(history: List<Pair<String,String>>) { val target = log ?: return; val owner = target.context; val partial = partialResponse.takeIf { historyOffset == 0 && it.isNotBlank() && history.lastOrNull()?.let { row -> row.first == "assistant" && row.second == it } != true }; val rows = if (partial == null) history else history + ("assistant" to partial); if (renderedRows == rows) return; renderedRows = rows.toList(); val viewport = scroll; val oldY = viewport?.scrollY ?: 0; val follow = viewport == null || target.height - (oldY + viewport.height) <= (24 * owner.resources.displayMetrics.density).toInt(); val density = owner.resources.displayMetrics.density; val dp = { n: Int -> (n * density + .5f).toInt() }; target.removeAllViews(); rows.forEach { (role, body) -> target.addView(TextView(owner).apply { tag = if (role == "user") "popup-message-user" else "popup-message-agent"; text = (if (role == "user") UiStyle.label("You", "Jij") else "Agent") + "\n" + body; textSize = 14f; setTextIsSelectable(true); setTextColor(UiStyle.current().ink); setPadding(dp(10), dp(8), dp(10), dp(8)); background = GradientDrawable().apply { setColor(if (role == "user") UiStyle.current().selection else UiStyle.current().surface); cornerRadius = dp(3).toFloat() } }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(3), 0, dp(3)) }) }; applyPopupTheme(target); scroll?.post { if (follow) scroll?.fullScroll(View.FOCUS_DOWN) else scroll?.scrollTo(0, oldY) } }
+    private fun renderRows(history: List<Pair<String,String>>) { val target = log ?: return; val owner = target.context; val partial = partialResponse.takeIf { historyOffset == 0 && it.isNotBlank() && history.lastOrNull()?.let { row -> row.first == "assistant" && row.second == it } != true }; val rows = if (partial == null) history else history + ("assistant" to partial); if (renderedRows == rows) return; renderedRows = rows.toList(); val viewport = scroll; val oldY = viewport?.scrollY ?: 0; val follow = viewport == null || target.height - (oldY + viewport.height) <= (24 * owner.resources.displayMetrics.density).toInt(); val density = owner.resources.displayMetrics.density; val dp = { n: Int -> (n * density + .5f).toInt() }; target.removeAllViews(); rows.forEach { (role, body) -> target.addView(AgentRichText.bubble(owner, body, role == "user", compact = true), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(1), 0, dp(1)) }) }; scroll?.post { if (follow) scroll?.fullScroll(View.FOCUS_DOWN) else scroll?.scrollTo(0, oldY) } }
     private fun startPolling() { polling?.let(main::removeCallbacks); refreshProposals(); refreshRun(); val task = object : Runnable { override fun run() { if (!visible()) return; refreshHistory(); refreshProposals(); refreshRun(); main.postDelayed(this, 5000) } }; polling = task; main.postDelayed(task, 5000) }
 
     private fun chooseRun(offset: Int) {
@@ -1000,50 +1066,19 @@ internal object ContextAgentPopup {
         val keys = controls.map { it.identity + if (it.identity in claimed) ":claimed" else ":available" }; if (controlKeys == keys) return
         controlKeys = keys; slot.removeAllViews(); (slot.parent as? View)?.visibility = if (controls.isEmpty()) View.GONE else View.VISIBLE
         controls.forEach { control ->
-            val panel = LinearLayout(owner).apply { orientation = LinearLayout.VERTICAL; tag = "popup-surface"; setBackgroundColor(UiStyle.current().surface) }
-            val raw = control.raw
-            val question = raw.optString("question").ifBlank { raw.optString("prompt").ifBlank { raw.optString("command").ifBlank { raw.optJSONObject("detail")?.optString("command").orEmpty().ifBlank { raw.toString(2) } } } }
-            panel.addView(TextView(owner).apply { text = question; setTextColor(UiStyle.current().ink); textSize = 13f; setTextIsSelectable(true) })
             val draftKey = "control-draft:" + MessageDigest.getInstance("SHA-256").digest((selected.scope(expected) + control.identity).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
             val drafts = owner.getSharedPreferences("context-agent-popup", 0)
-            val field = if (control.kind == "clarify") EditText(owner).apply {
-                hint = UiStyle.label("Your answer", "Je antwoord"); setTextColor(UiStyle.current().ink); maxLines = 4
-                setText(drafts.getString(draftKey, "")); setSelection(text.length)
-                addTextChangedListener(object : android.text.TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { drafts.edit().putString(draftKey, s?.toString().orEmpty()).apply() }
-                    override fun afterTextChanged(s: android.text.Editable?) {}
-                }); panel.addView(this)
-            } else null
-            if (field != null) {
-                val choices = raw.optJSONArray("choices") ?: raw.optJSONArray("choices_offered")
-                if (choices != null && choices.length() > 0) {
-                    val choicesRow = LinearLayout(owner)
-                    for (i in 0 until choices.length()) {
-                        val choice = choices.opt(i) as? String ?: continue
-                        choicesRow.addView(Button(owner).apply { text = choice; isAllCaps = false; isEnabled = control.identity !in claimed; setOnClickListener { field.setText(choice); field.setSelection(field.text.length); field.requestFocus() } })
-                    }
-                    if (choicesRow.childCount > 0) panel.addView(HorizontalScrollView(owner).apply { isHorizontalScrollBarEnabled = false; addView(choicesRow) })
-                }
-            }
-            val row = LinearLayout(owner)
-            fun button(label: String, choice: String) { row.addView(Button(owner).apply { text = label; isAllCaps = false; minHeight = (48*resources.displayMetrics.density).toInt(); minimumHeight = minHeight; minWidth = minHeight; minimumWidth = minHeight; isEnabled = control.identity !in claimed; setOnClickListener {
-                val answer = field?.text?.toString().orEmpty(); if (field != null && answer.isBlank()) { field.requestFocus(); return@setOnClickListener }
-                for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = false
+            lateinit var card: AgentQuestionCard
+            card = AgentQuestionCard(owner, control, drafts.getString(draftKey, "").orEmpty(), { drafts.edit().putString(draftKey, it).apply() }, { answer, choice ->
+                card.setClaimed(true, UiStyle.label("Sending…", "Versturen…"))
                 submitAgentControl(control, selected, expected, session, answer, choice, draftKey)
-            } }) }
-            if (field != null) {
-                button(UiStyle.label("Answer", "Antwoord"), "")
-                field.setOnKeyListener { _, key, event ->
-                    if (key == KeyEvent.KEYCODE_ENTER && event.isCtrlPressed) {
-                        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && row.childCount > 0 && row.getChildAt(0).isEnabled) row.getChildAt(0).performClick()
-                        true
-                    } else false
-                }
-            } else { button(UiStyle.label("Allow once", "Eenmaal toestaan"), "once"); button(UiStyle.label("Deny", "Weigeren"), "deny") }
-            panel.addView(row); slot.addView(panel)
+            }, compact = true)
+            if (control.identity in claimed) card.setClaimed(true, UiStyle.label("Answer sent; waiting for the agent.", "Antwoord verstuurd; wacht op de agent."))
+            slot.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (3 * owner.resources.displayMetrics.density).toInt() })
         }
         applyPopupTheme(slot)
+        // Questions take focus so 1–9 work at once, unless the user is typing a message.
+        if (input?.text.isNullOrEmpty()) (slot.getChildAt(0) as? AgentQuestionCard)?.focusFirst()
     }
 
     private fun controlCapability(control: AgentControl) = if (control.kind == "approval") AgentCapability.APPROVALS else AgentCapability.QUESTIONS

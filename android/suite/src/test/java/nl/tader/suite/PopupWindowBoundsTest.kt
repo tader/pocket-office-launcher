@@ -22,4 +22,14 @@ class PopupWindowBoundsTest {
   assertEquals(474, closed.second)
   assertEquals(closed, contextPopupPlacement(720, top, 24, 0, 0, 474))
  }
+ @Test fun commandBarStartsAsTheBarAndGrowsUpwardToTheCap(){
+  val small=commandBarPlacement(720,24,0,24,720,100,446,6)
+  assertEquals(100,small.second);assertEquals(720-6-100-24,small.first)
+  val large=commandBarPlacement(720,24,0,24,720,2000,446,6)
+  assertEquals(446,large.second);assertEquals(720-6-446-24,large.first)
+ }
+ @Test fun commandBarStaysAboveTheKeyboard(){
+  val (y,h)=commandBarPlacement(720,24,320,24,720,2000,446,6)
+  assertTrue(24+y+h<=720-320);assertTrue(y>=0);assertTrue(h>0)
+ }
 }
